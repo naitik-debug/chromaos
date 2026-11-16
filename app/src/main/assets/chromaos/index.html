@@ -294,6 +294,25 @@
         body.fullscreen-phone-mode #mobileBottomNavBar {
             display: flex !important;
         }
+        html.native-home-root,
+        body.native-home-launcher {
+            background: transparent !important;
+            background-image: none !important;
+        }
+        body.native-home-launcher #ambientLeafOverlay {
+            display: none !important;
+        }
+        body.native-home-launcher #mobileBottomNavBar {
+            display: none !important;
+        }
+        body.native-home-launcher #fullscreenFloatingControls {
+            top: calc(env(safe-area-inset-top, 28px) + 4px) !important;
+            right: 10px !important;
+        }
+        body.native-home-launcher #mainPhoneScreen {
+            padding-top: calc(env(safe-area-inset-top, 28px) + 42px) !important;
+            padding-bottom: calc(env(safe-area-inset-bottom, 16px) + 10px) !important;
+        }
 
         /* Responsive Mobile Phone Chassis Sizing in Studio Mode */
         @media (max-width: 420px) {
@@ -404,7 +423,7 @@
 <body class="botanical-bg min-h-screen text-slate-100 selection:bg-amber-500/30 selection:text-amber-200">
 
     <!-- Ambient Botanical Leaf SVG Overlays -->
-    <div class="fixed inset-0 pointer-events-none overflow-hidden z-0 opacity-25">
+    <div id="ambientLeafOverlay" class="fixed inset-0 pointer-events-none overflow-hidden z-0 opacity-25">
         <svg class="absolute -top-24 -left-24 w-96 h-96 text-emerald-800/40" viewBox="0 0 200 200" fill="currentColor">
             <path d="M45.7,-76.3C58.9,-69.3,69.1,-55.5,76.6,-40.8C84.1,-26.1,88.9,-10.5,87.6,4.6C86.3,19.7,78.9,34.3,68.8,46.7C58.7,59.1,45.9,69.3,31.3,75.1C16.7,80.9,0.3,82.3,-15.8,79.7C-31.9,77.1,-47.7,70.5,-60.1,59.5C-72.5,48.5,-81.5,33.1,-85.4,16.5C-89.3,-0.1,-88.1,-17.9,-81.2,-33.1C-74.3,-48.3,-61.7,-60.9,-47.1,-67.5C-32.5,-74.1,-16.2,-74.7,0.8,-76C17.8,-77.3,32.5,-83.3,45.7,-76.3Z" transform="translate(100 100)"></path>
         </svg>
@@ -416,11 +435,15 @@
             <i class="ph-bold ph-house"></i>
             <span>Home</span>
         </button>
+        <button onclick="openControlPanelOverlay()" class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-white/10 text-sky-200 flex items-center gap-1" title="Open Control Panel">
+            <i class="ph-bold ph-faders-horizontal"></i>
+            <span>Controls</span>
+        </button>
         <button onclick="setScreenViewMode(state.screenViewMode === 'lock' ? 'home' : 'lock')" class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-white/10 text-amber-300 flex items-center gap-1">
             <i class="ph-bold ph-lock-key"></i>
             <span id="fsLockToggleText">Lock</span>
         </button>
-        <button onclick="exitFullscreenPhoneMode()" class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/25 text-emerald-200 border border-emerald-400/30 flex items-center gap-1">
+        <button onclick="openThemeStudioFromLauncher()" class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/25 text-emerald-200 border border-emerald-400/30 flex items-center gap-1">
             <i class="ph-bold ph-sliders-horizontal"></i>
             <span>Theme Studio</span>
         </button>
@@ -588,11 +611,13 @@
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         <div class="space-y-1">
                             <span class="text-[10px] text-slate-400 block">Surface Mode</span>
-                            <div class="grid grid-cols-2 gap-1">
+                            <div class="grid grid-cols-3 gap-1">
                                 <button onclick="setControlPanelOption('controlSurfaceMode', 'themed-glass')" id="cpSurfBtn-themed-glass" class="glass-pill active px-2 py-1 rounded-lg text-[10px] font-bold">Glass</button>
                                 <button onclick="setControlPanelOption('controlSurfaceMode', 'solid-card')" id="cpSurfBtn-solid-card" class="glass-pill px-2 py-1 rounded-lg text-[10px] font-bold">Solid</button>
                                 <button onclick="setControlPanelOption('controlSurfaceMode', 'translucent')" id="cpSurfBtn-translucent" class="glass-pill px-2 py-1 rounded-lg text-[10px] font-bold">Mist</button>
                                 <button onclick="setControlPanelOption('controlSurfaceMode', 'high-contrast')" id="cpSurfBtn-high-contrast" class="glass-pill px-2 py-1 rounded-lg text-[10px] font-bold">Contrast</button>
+                                <button onclick="setControlPanelOption('controlSurfaceMode', 'light-glass')" id="cpSurfBtn-light-glass" class="glass-pill px-2 py-1 rounded-lg text-[10px] font-bold">Light</button>
+                                <button onclick="setControlPanelOption('controlSurfaceMode', 'light-card')" id="cpSurfBtn-light-card" class="glass-pill px-2 py-1 rounded-lg text-[10px] font-bold">Lt Card</button>
                             </div>
                         </div>
                         <div class="space-y-1">
@@ -2666,9 +2691,14 @@
                         <p class="text-[11px] opacity-75" id="appDrawerSubtitle">All applications installed on your phone</p>
                     </div>
                 </div>
-                <button onclick="closeAppDrawer()" class="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center hover:bg-white/20 transition-all" title="Close App Drawer">
-                    <i class="ph-bold ph-x"></i>
-                </button>
+                <div class="flex items-center gap-1.5">
+                    <button onclick="refreshAppDrawerFromAndroid()" class="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center hover:bg-white/20 transition-all" title="Refresh Installed Apps">
+                        <i class="ph-bold ph-arrows-clockwise"></i>
+                    </button>
+                    <button onclick="closeAppDrawer()" class="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center hover:bg-white/20 transition-all" title="Close App Drawer">
+                        <i class="ph-bold ph-x"></i>
+                    </button>
+                </div>
             </div>
 
             <!-- Inline Quick Appearance & Sort Strip -->
@@ -2705,27 +2735,27 @@
 
     <!-- FULL INTERACTIVE CONTROL PANEL DRAWER (MODAL OVERLAY) -->
     <div id="controlPanelDrawerModal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4" style="display: none !important;">
-        <div class="glass-panel rounded-t-[36px] sm:rounded-3xl max-w-lg w-full p-5 border border-white/20 space-y-4 max-h-[90vh] flex flex-col shadow-2xl relative overflow-hidden" id="controlPanelDrawerInner">
+        <div class="glass-panel rounded-t-[36px] sm:rounded-3xl max-w-lg w-full p-5 border border-white/20 space-y-4 max-h-[90vh] flex flex-col shadow-2xl relative overflow-hidden transition-all" id="controlPanelDrawerInner">
             <!-- Dismiss Drag Handle -->
-            <div class="w-12 h-1 rounded-full bg-white/30 mx-auto -mt-1 mb-1 sm:hidden"></div>
+            <div id="controlPanelDragHandle" class="w-12 h-1 rounded-full bg-white/30 mx-auto -mt-1 mb-1 sm:hidden"></div>
 
             <!-- Drawer Header -->
-            <div class="flex items-center justify-between border-b border-white/10 pb-3 shrink-0">
+            <div id="controlPanelDrawerHeader" class="flex items-center justify-between border-b border-white/10 pb-3 shrink-0">
                 <div class="flex items-center gap-2.5 min-w-0">
-                    <div class="w-9 h-9 rounded-xl flex items-center justify-center text-white font-bold bg-amber-500/20 border border-amber-400/30 shadow shrink-0">
+                    <div id="controlPanelDrawerIconBox" class="w-9 h-9 rounded-xl flex items-center justify-center font-bold bg-amber-500/20 border border-amber-400/30 shadow shrink-0">
                         <i id="drawerHeaderIcon" class="ph-fill ph-sliders-horizontal text-lg text-amber-300"></i>
                     </div>
                     <div class="min-w-0">
-                        <h4 id="drawerHeaderTitle" class="text-sm font-bold text-white font-stylish-display truncate">Control Panel</h4>
-                        <span id="drawerHeaderSubtitle" class="text-[10px] text-amber-300 font-mono block truncate">ChromaOS Controls &amp; System Panels</span>
+                        <h4 id="drawerHeaderTitle" class="text-sm font-bold font-stylish-display truncate">Control Panel</h4>
+                        <span id="drawerHeaderSubtitle" class="text-[10px] font-mono block truncate">ChromaOS Controls &amp; System Panels</span>
                     </div>
                 </div>
                 <div class="flex items-center gap-2 shrink-0">
-                    <div class="bg-black/50 p-1 rounded-xl border border-white/10 flex items-center gap-1">
+                    <div id="controlPanelModeToggleGroup" class="bg-black/40 p-1 rounded-xl border border-white/10 flex items-center gap-1">
                         <button id="drawerModeBtn-control" onclick="setControlPanelMode('control')" class="px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all bg-amber-400 text-black">Controls</button>
                         <button id="drawerModeBtn-notification" onclick="setControlPanelMode('notification')" class="px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all text-slate-300">Alerts</button>
                     </div>
-                    <button onclick="closeControlPanelOverlay()" class="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center" title="Close Control Panel">
+                    <button id="controlPanelCloseBtn" onclick="closeControlPanelOverlay()" class="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center" title="Close Control Panel">
                         <i class="ph-bold ph-x"></i>
                     </button>
                 </div>
@@ -2737,17 +2767,17 @@
             </div>
 
             <!-- Quick System & Launcher Escape Strip -->
-            <div class="pt-2 border-t border-white/10 flex items-center justify-between gap-2 flex-wrap shrink-0">
-                <button onclick="closeControlPanelOverlay(); exitFullscreenPhoneMode();" class="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[11px] font-bold text-amber-200 flex items-center gap-1">
+            <div id="controlPanelFooterStrip" class="pt-2 border-t border-white/10 flex items-center justify-between gap-2 flex-wrap shrink-0">
+                <button id="controlPanelFooterStudioBtn" onclick="closeControlPanelOverlay(); openThemeStudioFromLauncher();" class="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[11px] font-bold flex items-center gap-1">
                     <i class="ph-bold ph-paint-brush-broad"></i>
                     <span>Theme Studio</span>
                 </button>
                 <div class="flex items-center gap-1.5">
-                    <button onclick="window.AndroidBridge && window.AndroidBridge.openAndroidSettings ? window.AndroidBridge.openAndroidSettings() : triggerApplyToast('Android Settings')" class="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[11px] font-bold text-white flex items-center gap-1">
+                    <button id="controlPanelFooterSettingsBtn" onclick="window.AndroidBridge && window.AndroidBridge.openAndroidSettings ? window.AndroidBridge.openAndroidSettings() : triggerApplyToast('Android Settings')" class="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[11px] font-bold flex items-center gap-1">
                         <i class="ph-bold ph-gear-six"></i>
                         <span>Settings</span>
                     </button>
-                    <button onclick="window.AndroidBridge && window.AndroidBridge.openHomeChooser ? window.AndroidBridge.openHomeChooser() : triggerApplyToast('Switch Default Home Launcher in Android Settings')" class="px-2.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-[11px] font-bold text-amber-200 flex items-center gap-1">
+                    <button id="controlPanelFooterLauncherBtn" onclick="window.AndroidBridge && window.AndroidBridge.openHomeChooser ? window.AndroidBridge.openHomeChooser() : triggerApplyToast('Switch Default Home Launcher in Android Settings')" class="px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1">
                         <i class="ph-bold ph-house-line"></i>
                         <span>Switch Launcher</span>
                     </button>
@@ -3143,6 +3173,26 @@
             filterAppDrawer(searchInput ? searchInput.value : '');
         }
 
+        function refreshAppDrawerFromAndroid() {
+            if (window.AndroidBridge && window.AndroidBridge.refreshInstalledApps) {
+                try {
+                    const raw = window.AndroidBridge.refreshInstalledApps();
+                    const parsed = JSON.parse(raw);
+                    if (Array.isArray(parsed) && parsed.length > 0) {
+                        cachedInstalledApps = parsed;
+                        seedDefaultPinnedShortcutsIfEmpty(getUnifiedLauncherApps());
+                        const searchInput = document.getElementById('appDrawerSearchInput');
+                        filterAppDrawer(searchInput ? searchInput.value : '');
+                        renderPhoneStage();
+                        triggerApplyToast(`Refreshed ${parsed.length} installed apps`);
+                        return;
+                    }
+                } catch (e) {}
+            }
+            loadInstalledAppsList();
+            triggerApplyToast('App list refreshed');
+        }
+
         function filterAppDrawer(query) {
             const q = (query || '').toLowerCase().trim();
             const source = cachedInstalledApps.filter(a => state.appVisibility[a.packageName] !== false);
@@ -3254,11 +3304,13 @@
             }
 
             const homePins = Array.isArray(state.homePinnedPackages) ? state.homePinnedPackages : [];
+            const dockPins = Array.isArray(state.dockPinnedPackages) ? state.dockPinnedPackages : [];
             grid.innerHTML = visibleApps.map((app, idx) => {
                 const safePkg = escapeHtmlAttr(app.packageName);
                 const safeAct = escapeHtmlAttr(app.activityName || '');
                 const safeLabel = escapeHtmlAttr(app.label);
                 const isPinnedHome = homePins.includes(app.packageName);
+                const isPinnedDock = dockPins.includes(app.packageName);
                 const normalizedApp = {
                     id: app.packageName,
                     name: app.label,
@@ -3270,6 +3322,9 @@
 
                 return `
                     <div onclick="launchInstalledApp('${safePkg}', '${safeAct}')" class="relative flex flex-col items-center gap-1.5 p-1.5 rounded-2xl hover:bg-white/10 active:scale-95 transition-all cursor-pointer group">
+                        <button onclick="event.stopPropagation(); togglePinToDock('${safePkg}')" class="absolute top-0.5 left-0.5 z-10 w-5 h-5 rounded-full flex items-center justify-center text-[10px] border transition-all ${isPinnedDock ? 'bg-sky-400 text-black border-white shadow' : 'bg-black/55 text-white/75 border-white/20 opacity-80'}" title="${isPinnedDock ? 'Pinned in Dock (tap to unpin)' : 'Pin to Favorites Dock'}">
+                            <i class="ph-bold ph-rows"></i>
+                        </button>
                         <button onclick="event.stopPropagation(); togglePinToHome('${safePkg}')" class="absolute top-0.5 right-0.5 z-10 w-5 h-5 rounded-full flex items-center justify-center text-[10px] border transition-all ${isPinnedHome ? 'bg-amber-400 text-black border-white shadow' : 'bg-black/55 text-white/75 border-white/20 opacity-80'}" title="${isPinnedHome ? 'Pinned on Home (tap to unpin)' : 'Pin to Home Screen'}">
                             <i class="ph-bold ${isPinnedHome ? 'ph-push-pin-slash' : 'ph-push-pin'}"></i>
                         </button>
@@ -3326,12 +3381,39 @@
             triggerApplyToast(`Web preview: ${pkgOrId}`);
         }
 
+        function getNativeActivityRole() {
+            if (window.AndroidBridge && typeof window.AndroidBridge.getActivityRole === 'function') {
+                try {
+                    return window.AndroidBridge.getActivityRole() || 'customization';
+                } catch (e) {}
+            }
+            return 'customization';
+        }
+
+        function openThemeStudioFromLauncher(initialTab) {
+            if (window.AndroidBridge && getNativeActivityRole() === 'launcher' && typeof window.AndroidBridge.openCustomizationStudio === 'function') {
+                window.AndroidBridge.openCustomizationStudio();
+                return;
+            }
+            exitFullscreenPhoneMode();
+            if (initialTab) {
+                switchStudioTab(initialTab);
+            }
+        }
+
         function enterFullscreenPhoneMode(silent = false) {
             if (state.screenViewMode === 'compare') {
                 setScreenViewMode('home');
             }
             document.body.classList.remove('mobile-view-studio');
             document.body.classList.add('fullscreen-phone-mode');
+            if (getNativeActivityRole() === 'launcher') {
+                document.documentElement.classList.add('native-home-root');
+                document.body.classList.add('native-home-launcher');
+            } else {
+                document.documentElement.classList.remove('native-home-root');
+                document.body.classList.remove('native-home-launcher');
+            }
             const floatCtrl = document.getElementById('fullscreenFloatingControls');
             if (floatCtrl) {
                 floatCtrl.classList.remove('hidden');
@@ -3353,6 +3435,8 @@
 
         function exitFullscreenPhoneMode() {
             document.body.classList.remove('fullscreen-phone-mode');
+            document.body.classList.remove('native-home-launcher');
+            document.documentElement.classList.remove('native-home-root');
             const floatCtrl = document.getElementById('fullscreenFloatingControls');
             if (floatCtrl) {
                 floatCtrl.classList.add('hidden');
@@ -3387,7 +3471,7 @@
 
             if (target === 'studio') {
                 closeAllOverlays();
-                exitFullscreenPhoneMode();
+                openThemeStudioFromLauncher();
                 window.scrollTo({ top: 0, behavior: 'smooth' });
                 highlightBottomNav('phone');
             } else if (target === 'phone' || target === 'lock') {
@@ -3447,6 +3531,9 @@
                         if (deltaY < -70) {
                             // Swipe UP on Home opens App Drawer
                             switchMobileNav('drawer');
+                        } else if (deltaY > 70 && phoneScreen.scrollTop <= 8) {
+                            // Swipe DOWN near top on Home opens Control Panel
+                            switchMobileNav('controls');
                         }
                     }
                 }
@@ -4070,7 +4157,7 @@
             setActiveGroup('drawerColsBtn-', [3, 4, 5], state.drawerColumns);
             setActiveGroup('drawerSortBtn-', ['az', 'za', 'system'], state.drawerSortOrder);
             setActiveGroup('drawerSearchBtn-', ['pill', 'rounded', 'minimal'], state.drawerSearchStyle);
-            setActiveGroup('cpSurfBtn-', ['themed-glass', 'solid-card', 'translucent', 'high-contrast'], state.controlSurfaceMode);
+            setActiveGroup('cpSurfBtn-', ['themed-glass', 'solid-card', 'translucent', 'high-contrast', 'light-glass', 'light-card'], state.controlSurfaceMode);
             setActiveGroup('cpShapeBtn-', ['pill', 'rounded', 'squircle', 'sharp'], state.controlButtonShape);
             setActiveGroup('cpIconBtn-', ['filled', 'tinted', 'monochrome', 'outlined'], state.controlIconAppearance);
             setActiveGroup('lockDateBtn-', ['short', 'long', 'numeric', 'minimal'], state.lockDateStyle);
@@ -4235,6 +4322,7 @@
                     applyThemeObjectToState(outcome.theme);
                     refreshAllThemeViews();
                 }
+                const isFullSuccess = outcome.success !== false;
                 const strip = document.getElementById('applyOutcomeStatusStrip');
                 if (strip) {
                     strip.classList.remove('hidden');
@@ -4242,7 +4330,9 @@
                     const restrictMsg = Array.isArray(outcome.restrictedFeatures) && outcome.restrictedFeatures.length > 0
                         ? ` Note: ${outcome.restrictedFeatures[0]}`
                         : '';
-                    strip.innerHTML = `<strong class="text-emerald-300">✓ ${escapeHtmlAttr(outcome.summaryMessage || 'Theme applied')}</strong> <span class="text-slate-300">(${appliedCnt} ChromaOS subsystems updated.${escapeHtmlAttr(restrictMsg)})</span>`;
+                    const headingCls = isFullSuccess ? 'text-emerald-300' : 'text-amber-300';
+                    const glyph = isFullSuccess ? '✓' : '!';
+                    strip.innerHTML = `<strong class="${headingCls}">${glyph} ${escapeHtmlAttr(outcome.summaryMessage || 'Theme updated')}</strong> <span class="text-slate-300">(${appliedCnt} ChromaOS subsystems updated.${escapeHtmlAttr(restrictMsg)})</span>`;
                 }
                 if (outcome.summaryMessage) {
                     triggerApplyToast(outcome.summaryMessage);
@@ -4329,16 +4419,45 @@
             try { renderPhoneStage(); } catch(e) {}
             try { attachScreenSwipeGestures(); } catch(e) {}
             try { highlightBottomNav('phone'); } catch(e) {}
-            if (window.AndroidBridge) {
+            if (window.AndroidBridge && getNativeActivityRole() === 'launcher') {
                 enterFullscreenPhoneMode(true);
             }
-            window.onHomeIntent = function(fromHomeCategory) {
-                state.openFolderCategory = null;
-                closeMiniApp();
-                switchMobileNav('phone');
-                if (window.AndroidBridge) {
+            function syncThemeFromBridgeOnResume() {
+                if (!window.AndroidBridge || typeof window.AndroidBridge.getCurrentTheme !== 'function') return;
+                try {
+                    const latestJson = window.AndroidBridge.getCurrentTheme();
+                    if (!latestJson) return;
+                    const parsed = JSON.parse(latestJson);
+                    if (parsed && typeof parsed === 'object') {
+                        const changed = parsed.updatedAtEpochMs !== state.updatedAtEpochMs || parsed.themeId !== state.themeId;
+                        if (changed) {
+                            applyThemeObjectToState(parsed);
+                            refreshAllThemeViews();
+                        }
+                    }
+                } catch (e) {}
+            }
+            window.onNativeResume = function() {
+                syncThemeFromBridgeOnResume();
+                try { syncNativeHardwareState(); } catch (e) {}
+            };
+            window.onHomeResume = function() {
+                syncThemeFromBridgeOnResume();
+                if (getNativeActivityRole() === 'launcher' && !document.body.classList.contains('fullscreen-phone-mode')) {
                     enterFullscreenPhoneMode(true);
                 }
+                try { syncNativeHardwareState(); } catch (e) {}
+            };
+            window.onHomeIntent = function(fromHomeCategory) {
+                const role = getNativeActivityRole();
+                const isHomeTarget = role === 'launcher' || !!fromHomeCategory;
+                state.openFolderCategory = null;
+                closeMiniApp();
+                if (isHomeTarget) {
+                    switchMobileNav('phone');
+                    enterFullscreenPhoneMode(true);
+                }
+                syncThemeFromBridgeOnResume();
                 if (window.AndroidBridge && window.AndroidBridge.refreshInstalledApps) {
                     try {
                         const raw = window.AndroidBridge.refreshInstalledApps();
@@ -5227,11 +5346,16 @@
 
         function getWallpaperCSS(osId) {
             const [c1, c2, c3, c4, c5] = state.colors;
-            if (state.wallpaperMode === 'custom' && state.customWallpaperDataUrl) {
-                return `background-image: linear-gradient(180deg, rgba(0,0,0,0.18), rgba(0,0,0,0.35)), url("${state.customWallpaperDataUrl}"); background-size: cover; background-position: center;`;
-            }
+            const isNativeHome = getNativeActivityRole() === 'launcher' && document.body.classList.contains('native-home-launcher');
             if (state.wallpaperMode === 'oled') {
                 return `background: #050506;`;
+            }
+            if (isNativeHome) {
+                // On real HomeLauncherActivity (FLAG_SHOW_WALLPAPER), let Android's actual system wallpaper shine through
+                return `background: transparent;`;
+            }
+            if (state.wallpaperMode === 'custom' && state.customWallpaperDataUrl) {
+                return `background-image: linear-gradient(180deg, rgba(0,0,0,0.18), rgba(0,0,0,0.35)), url("${state.customWallpaperDataUrl}"); background-size: cover; background-position: center;`;
             }
             if (state.wallpaperMode === 'botanical') {
                 return `background: radial-gradient(circle at 20% 20%, ${c3}55 0%, transparent 45%), radial-gradient(circle at 80% 75%, ${c5}66 0%, transparent 50%), linear-gradient(160deg, ${c1} 0%, #091410 100%);`;
@@ -5326,7 +5450,8 @@
             }
 
             let topBarHTML = '';
-            if (statusStyle !== 'none' || cutoutStyle !== 'none') {
+            const isNativeLauncherDesktop = getNativeActivityRole() === 'launcher';
+            if (!isNativeLauncherDesktop && (statusStyle !== 'none' || cutoutStyle !== 'none')) {
                 topBarHTML = `
                     <div class="px-5 pt-3 pb-1 flex items-center justify-between text-[11px] font-semibold text-white/90 relative z-20 select-none pointer-events-none">
                         <div class="min-w-[42px]">
@@ -5442,6 +5567,10 @@
            ========================================================================== */
 
         function openWidgetCatalogSheet() {
+            if (window.AndroidBridge && getNativeActivityRole() === 'launcher') {
+                openThemeStudioFromLauncher('widgets');
+                return;
+            }
             exitFullscreenPhoneMode();
             switchStudioTab('widgets');
             const widgetsTab = document.getElementById('tabContent-widgets');
@@ -7084,6 +7213,12 @@
             return `${(num >> 16) & 255}, ${(num >> 8) & 255}, ${num & 255}`;
         }
 
+        function isLightHexColor(hex) {
+            const parts = hexToRgb(hex).split(',').map(n => parseInt(n.trim(), 10));
+            const lum = (0.299 * (parts[0] || 0) + 0.587 * (parts[1] || 0) + 0.114 * (parts[2] || 0)) / 255;
+            return lum > 0.62;
+        }
+
         let toastTimer = null;
         function triggerApplyToast(msg) {
             const banner = document.getElementById('toastBanner');
@@ -7140,15 +7275,20 @@
                 return true;
             }
             if (window.AndroidBridge) {
-                if (!document.body.classList.contains("fullscreen-phone-mode")) {
-                    enterFullscreenPhoneMode(true);
+                const role = getNativeActivityRole();
+                if (role === 'launcher') {
+                    if (!document.body.classList.contains("fullscreen-phone-mode")) {
+                        enterFullscreenPhoneMode(true);
+                        return true;
+                    }
+                    // HomeLauncherActivity always stays on Home desktop when Back is pressed at root.
                     return true;
                 }
-                const isDefaultHome = window.AndroidBridge.isDefaultHomeLauncher
-                    ? window.AndroidBridge.isDefaultHomeLauncher()
-                    : !!state.hardware.isDefaultLauncher;
-                // When active as Default Home Launcher, consume Back at Home root instead of exiting or trapping
-                return !!isDefaultHome;
+                if (document.body.classList.contains("fullscreen-phone-mode")) {
+                    exitFullscreenPhoneMode();
+                    return true;
+                }
+                return false;
             }
             if (document.body.classList.contains("fullscreen-phone-mode")) {
                 exitFullscreenPhoneMode();
@@ -7339,36 +7479,80 @@
 
         function getControlPanelStyleTokens() {
             const [c1, c2, c3, c4, c5] = state.colors;
+            const bgHex = state.backgroundColor || c1;
+            const cardHex = state.cardColor || c2;
+            const primaryHex = state.primaryColor || c3;
+            const accentHex = state.accentColor || c4 || primaryHex;
             const alpha = Math.max(0.25, Math.min(0.98, Number(state.controlTransparency ?? 0.78)));
             const cardRadius = Math.max(8, Math.min(32, Number(state.controlCornerRadius ?? 22)));
             const shape = state.controlButtonShape || 'pill';
             const tileRadius = shape === 'pill' ? '9999px' : (shape === 'squircle' ? '22px' : (shape === 'sharp' ? '6px' : `${Math.min(18, cardRadius)}px`));
             const surfaceMode = state.controlSurfaceMode || 'themed-glass';
             const iconMode = state.controlIconAppearance || 'filled';
-            const accent = c4 || c3;
+            const accent = accentHex;
 
-            let panelBg = `linear-gradient(165deg, rgba(${hexToRgb(c1)}, ${alpha}) 0%, rgba(${hexToRgb(c2)}, ${alpha * 0.9}) 100%)`;
-            let panelBorder = `${c3}55`;
-            let cardBg = `rgba(${hexToRgb(c1)}, ${Math.min(0.92, alpha * 0.85)})`;
+            const isLightSurface = surfaceMode === 'light-glass' || surfaceMode === 'light-card'
+                || (surfaceMode === 'solid-card' && isLightHexColor(bgHex));
+
+            let panelBg = `linear-gradient(165deg, rgba(${hexToRgb(bgHex)}, ${alpha}) 0%, rgba(${hexToRgb(cardHex)}, ${alpha * 0.92}) 100%)`;
+            let panelBorder = `${primaryHex}55`;
+            let cardBg = `rgba(${hexToRgb(bgHex)}, ${Math.min(0.92, alpha * 0.85)})`;
             let offTileBg = 'rgba(255, 255, 255, 0.08)';
             let offTileBorder = 'rgba(255, 255, 255, 0.14)';
-            let textColor = '#ffffff';
+            let subtleBg = 'rgba(255, 255, 255, 0.10)';
+            let modeGroupBg = 'rgba(0, 0, 0, 0.42)';
+            let headerIconBg = `${primaryHex}2A`;
+            let textColor = (state.textColor && !isLightSurface && !isLightHexColor(bgHex)) ? state.textColor : '#FFFFFF';
+            let subTextColor = 'rgba(226, 232, 240, 0.78)';
+            const accentTextColor = isLightHexColor(accent) ? '#0B0F17' : '#FFFFFF';
 
             if (surfaceMode === 'solid-card') {
-                panelBg = c1;
-                cardBg = c2;
-                offTileBg = `rgba(${hexToRgb(c2)}, 0.85)`;
-                offTileBorder = `${c3}55`;
+                panelBg = bgHex;
+                cardBg = cardHex;
+                offTileBg = isLightSurface ? 'rgba(15, 23, 42, 0.06)' : `rgba(${hexToRgb(cardHex)}, 0.88)`;
+                offTileBorder = isLightSurface ? 'rgba(15, 23, 42, 0.14)' : `${primaryHex}55`;
+                subtleBg = isLightSurface ? 'rgba(15, 23, 42, 0.08)' : 'rgba(255, 255, 255, 0.10)';
+                modeGroupBg = isLightSurface ? 'rgba(15, 23, 42, 0.08)' : 'rgba(0, 0, 0, 0.38)';
+                if (isLightSurface) {
+                    textColor = '#0F172A';
+                    subTextColor = 'rgba(15, 23, 42, 0.68)';
+                    panelBorder = `${primaryHex}66`;
+                }
             } else if (surfaceMode === 'translucent') {
-                panelBg = `rgba(${hexToRgb(c1)}, ${Math.min(0.55, alpha * 0.65)})`;
-                cardBg = `rgba(255, 255, 255, 0.07)`;
+                panelBg = `rgba(${hexToRgb(bgHex)}, ${Math.min(0.55, alpha * 0.65)})`;
+                cardBg = 'rgba(255, 255, 255, 0.08)';
                 panelBorder = 'rgba(255, 255, 255, 0.22)';
             } else if (surfaceMode === 'high-contrast') {
                 panelBg = '#050507';
                 cardBg = '#101216';
-                offTileBg = '#181a20';
+                offTileBg = '#181A20';
                 offTileBorder = `${accent}88`;
                 panelBorder = accent;
+                textColor = '#FFFFFF';
+                subTextColor = 'rgba(226, 232, 240, 0.85)';
+            } else if (surfaceMode === 'light-glass') {
+                const tintRgb = hexToRgb(c5 || '#F8FAFC');
+                panelBg = `linear-gradient(165deg, rgba(248, 250, 252, ${Math.max(0.80, alpha)}) 0%, rgba(${tintRgb}, ${Math.max(0.78, alpha * 0.92)}) 100%)`;
+                cardBg = `rgba(255, 255, 255, ${Math.min(0.92, Math.max(0.68, alpha))})`;
+                offTileBg = 'rgba(15, 23, 42, 0.06)';
+                offTileBorder = 'rgba(15, 23, 42, 0.14)';
+                panelBorder = `${primaryHex}66`;
+                subtleBg = 'rgba(15, 23, 42, 0.08)';
+                modeGroupBg = 'rgba(15, 23, 42, 0.08)';
+                headerIconBg = `${primaryHex}22`;
+                textColor = '#0F172A';
+                subTextColor = 'rgba(15, 23, 42, 0.66)';
+            } else if (surfaceMode === 'light-card') {
+                panelBg = '#F4F6FA';
+                cardBg = '#FFFFFF';
+                offTileBg = '#E8EDF5';
+                offTileBorder = `${primaryHex}44`;
+                panelBorder = `${primaryHex}55`;
+                subtleBg = 'rgba(15, 23, 42, 0.08)';
+                modeGroupBg = 'rgba(15, 23, 42, 0.08)';
+                headerIconBg = `${primaryHex}22`;
+                textColor = '#0B1120';
+                subTextColor = 'rgba(15, 23, 42, 0.65)';
             }
 
             const getTileStyle = (isOn) => {
@@ -7376,33 +7560,44 @@
                     return `background: ${offTileBg}; border-color: ${offTileBorder}; color: ${textColor}; border-radius: ${tileRadius};`;
                 }
                 if (iconMode === 'outlined') {
-                    return `background: rgba(${hexToRgb(c3)}, 0.18); border: 2px solid ${accent}; color: #ffffff; border-radius: ${tileRadius};`;
+                    return `background: rgba(${hexToRgb(primaryHex)}, ${isLightSurface ? '0.14' : '0.18'}); border: 2px solid ${accent}; color: ${textColor}; border-radius: ${tileRadius};`;
                 }
                 if (iconMode === 'monochrome') {
-                    return `background: #ffffff; border-color: ${accent}; color: #0b0d10; border-radius: ${tileRadius};`;
+                    const monoBg = isLightSurface ? '#0F172A' : '#FFFFFF';
+                    const monoText = isLightSurface ? '#FFFFFF' : '#0B0D10';
+                    return `background: ${monoBg}; border-color: ${accent}; color: ${monoText}; border-radius: ${tileRadius};`;
                 }
                 if (iconMode === 'tinted') {
-                    return `background: linear-gradient(135deg, ${c2}, ${c3}); border-color: ${accent}; color: #ffffff; border-radius: ${tileRadius};`;
+                    const tintedText = isLightHexColor(primaryHex) ? '#0B0F17' : '#FFFFFF';
+                    return `background: linear-gradient(135deg, ${cardHex}, ${primaryHex}); border-color: ${accent}; color: ${tintedText}; border-radius: ${tileRadius};`;
                 }
-                return `background: linear-gradient(135deg, ${c3}, ${c5 || c4}); border-color: ${accent}; color: #0c0e12; border-radius: ${tileRadius};`;
+                const fillGradTop = primaryHex;
+                const fillGradBot = c5 || accent;
+                const fillText = isLightHexColor(fillGradBot) ? '#0C0E12' : '#FFFFFF';
+                return `background: linear-gradient(135deg, ${fillGradTop}, ${fillGradBot}); border-color: ${accent}; color: ${fillText}; border-radius: ${tileRadius};`;
             };
 
             const getIconBadgeStyle = (isOn) => {
                 if (iconMode === 'outlined') {
-                    return `border: 1.5px solid ${isOn ? accent : 'rgba(255,255,255,0.28)'}; background: transparent; color: ${isOn ? accent : textColor};`;
+                    return `border: 1.5px solid ${isOn ? accent : offTileBorder}; background: transparent; color: ${isOn ? accent : textColor};`;
                 }
                 if (iconMode === 'monochrome') {
-                    return `background: ${isOn ? '#0c0e12' : 'rgba(255,255,255,0.12)'}; color: #ffffff;`;
+                    return `background: ${isOn ? (isLightSurface ? '#FFFFFF' : '#0C0E12') : subtleBg}; color: ${isOn ? (isLightSurface ? '#0F172A' : '#FFFFFF') : textColor};`;
                 }
                 if (iconMode === 'tinted') {
-                    return `background: ${isOn ? 'rgba(0,0,0,0.25)' : `${c3}28`}; color: ${isOn ? '#ffffff' : accent};`;
+                    return `background: ${isOn ? 'rgba(0,0,0,0.22)' : `${primaryHex}24`}; color: ${isOn ? '#FFFFFF' : (isLightSurface ? primaryHex : accent)};`;
                 }
-                return `background: ${isOn ? 'rgba(0,0,0,0.22)' : 'rgba(255,255,255,0.1)'}; color: ${isOn ? '#0c0e12' : accent};`;
+                return `background: ${isOn ? 'rgba(0,0,0,0.18)' : subtleBg}; color: ${isOn ? '#0C0E12' : (isLightSurface ? primaryHex : accent)};`;
             };
 
+            const uiAccent = isLightSurface ? (isLightHexColor(primaryHex) ? '#1E293B' : primaryHex) : accent;
+
             return {
-                c1, c2, c3, c4, c5, accent, cardRadius, tileRadius,
-                panelBg, panelBorder, cardBg, offTileBg, offTileBorder, textColor,
+                c1: bgHex, c2: cardHex, c3: primaryHex, c4: accent, c5,
+                accent: uiAccent, rawAccent: accent, accentTextColor,
+                cardRadius, tileRadius, isLightSurface,
+                panelBg, panelBorder, cardBg, offTileBg, offTileBorder,
+                subtleBg, modeGroupBg, headerIconBg, textColor, subTextColor,
                 getTileStyle, getIconBadgeStyle
             };
         }
@@ -7421,15 +7616,19 @@
 
             if (btnCtrl && btnNotif) {
                 if (state.controlPanelMode === 'control') {
-                    btnCtrl.className = 'px-3 py-1.5 rounded-xl text-xs font-bold transition-all text-black shadow';
-                    btnCtrl.style.background = cpTokens.accent;
+                    btnCtrl.className = 'px-3 py-1.5 rounded-xl text-xs font-bold transition-all shadow';
+                    btnCtrl.style.background = cpTokens.rawAccent;
+                    btnCtrl.style.color = cpTokens.accentTextColor;
                     btnNotif.className = 'px-3 py-1.5 rounded-xl text-xs font-bold transition-all text-slate-300 hover:text-white';
                     btnNotif.style.background = 'transparent';
+                    btnNotif.style.color = '';
                 } else {
                     btnCtrl.className = 'px-3 py-1.5 rounded-xl text-xs font-bold transition-all text-slate-300 hover:text-white';
                     btnCtrl.style.background = 'transparent';
-                    btnNotif.className = 'px-3 py-1.5 rounded-xl text-xs font-bold transition-all text-black shadow';
-                    btnNotif.style.background = cpTokens.accent;
+                    btnCtrl.style.color = '';
+                    btnNotif.className = 'px-3 py-1.5 rounded-xl text-xs font-bold transition-all shadow';
+                    btnNotif.style.background = cpTokens.rawAccent;
+                    btnNotif.style.color = cpTokens.accentTextColor;
                 }
             }
 
@@ -7439,7 +7638,7 @@
                     return `
                         <button onclick="setControlPanelStyle('${meta.id}')"
                                 class="p-2 rounded-2xl border transition-all flex flex-col items-center justify-center text-center gap-1 ${isActive ? 'text-white shadow-md scale-[1.02]' : 'bg-black/30 border-white/10 text-slate-300 hover:border-white/25'}"
-                                style="${isActive ? `background: ${cpTokens.c3}33; border-color:${cpTokens.accent}; color:${cpTokens.accent};` : ''}">
+                                style="${isActive ? `background: ${cpTokens.c3}33; border-color:${cpTokens.rawAccent}; color:${cpTokens.rawAccent};` : ''}">
                             <i class="ph-fill ${meta.icon} text-lg"></i>
                             <span class="text-[10px] font-bold truncate w-full">${meta.name.split(' ')[0]}</span>
                         </button>
@@ -7450,6 +7649,7 @@
             if (previewContainer) {
                 previewContainer.style.background = cpTokens.panelBg;
                 previewContainer.style.borderColor = cpTokens.panelBorder;
+                previewContainer.style.color = cpTokens.textColor;
                 previewContainer.style.borderRadius = `${cpTokens.cardRadius}px`;
                 previewContainer.innerHTML = buildControlOrNotificationHTML(state.controlPanelStyle, state.controlPanelMode, false);
             }
@@ -7457,6 +7657,15 @@
 
         function renderControlPanelDrawerModal() {
             const inner = document.getElementById('controlPanelDrawerInner');
+            const header = document.getElementById('controlPanelDrawerHeader');
+            const dragHandle = document.getElementById('controlPanelDragHandle');
+            const iconBox = document.getElementById('controlPanelDrawerIconBox');
+            const modeGroup = document.getElementById('controlPanelModeToggleGroup');
+            const closeBtn = document.getElementById('controlPanelCloseBtn');
+            const footer = document.getElementById('controlPanelFooterStrip');
+            const studioBtn = document.getElementById('controlPanelFooterStudioBtn');
+            const settingsBtn = document.getElementById('controlPanelFooterSettingsBtn');
+            const launcherBtn = document.getElementById('controlPanelFooterLauncherBtn');
             const body = document.getElementById('controlPanelDrawerBody');
             const titleEl = document.getElementById('drawerHeaderTitle');
             const subEl = document.getElementById('drawerHeaderSubtitle');
@@ -7471,14 +7680,34 @@
             if (inner) {
                 inner.style.background = cpTokens.panelBg;
                 inner.style.borderColor = cpTokens.panelBorder;
+                inner.style.color = cpTokens.textColor;
                 inner.style.borderRadius = `${Math.max(16, cpTokens.cardRadius)}px`;
                 inner.style.fontFamily = 'var(--font-body)';
             }
+            if (dragHandle) {
+                dragHandle.style.background = cpTokens.offTileBorder;
+            }
+            if (header) {
+                header.style.borderColor = cpTokens.offTileBorder;
+            }
+            if (iconBox) {
+                iconBox.style.background = cpTokens.headerIconBg;
+                iconBox.style.borderColor = cpTokens.panelBorder;
+            }
+            if (modeGroup) {
+                modeGroup.style.background = cpTokens.modeGroupBg;
+                modeGroup.style.borderColor = cpTokens.offTileBorder;
+            }
+            if (closeBtn) {
+                closeBtn.style.background = cpTokens.subtleBg;
+                closeBtn.style.color = cpTokens.textColor;
+            }
             if (titleEl) {
                 titleEl.textContent = mode === 'notification' ? 'System Status Shade' : 'Control Panel';
+                titleEl.style.color = cpTokens.textColor;
             }
             if (subEl) {
-                subEl.textContent = meta.name || 'System Quick Settings';
+                subEl.textContent = meta.name || 'ChromaOS Controls & System Panels';
                 subEl.style.color = cpTokens.accent;
             }
             if (iconEl) {
@@ -7487,12 +7716,30 @@
                     : `ph-fill ${meta.icon} text-lg`;
                 iconEl.style.color = cpTokens.accent;
             }
+            if (footer) {
+                footer.style.borderColor = cpTokens.offTileBorder;
+            }
+            if (studioBtn) {
+                studioBtn.style.background = cpTokens.subtleBg;
+                studioBtn.style.color = cpTokens.accent;
+            }
+            if (settingsBtn) {
+                settingsBtn.style.background = cpTokens.subtleBg;
+                settingsBtn.style.color = cpTokens.textColor;
+            }
+            if (launcherBtn) {
+                launcherBtn.style.background = `${cpTokens.c3}28`;
+                launcherBtn.style.borderColor = cpTokens.panelBorder;
+                launcherBtn.style.color = cpTokens.textColor;
+            }
 
             if (btnCtrl && btnNotif) {
-                btnCtrl.className = `px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all ${mode === 'control' ? 'text-black' : 'text-slate-300'}`;
-                btnCtrl.style.background = mode === 'control' ? cpTokens.accent : 'transparent';
-                btnNotif.className = `px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all ${mode === 'notification' ? 'text-black' : 'text-slate-300'}`;
-                btnNotif.style.background = mode === 'notification' ? cpTokens.accent : 'transparent';
+                btnCtrl.className = 'px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all';
+                btnCtrl.style.background = mode === 'control' ? cpTokens.rawAccent : 'transparent';
+                btnCtrl.style.color = mode === 'control' ? cpTokens.accentTextColor : cpTokens.subTextColor;
+                btnNotif.className = 'px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all';
+                btnNotif.style.background = mode === 'notification' ? cpTokens.rawAccent : 'transparent';
+                btnNotif.style.color = mode === 'notification' ? cpTokens.accentTextColor : cpTokens.subTextColor;
             }
 
             if (body) {
@@ -7503,14 +7750,15 @@
         function buildHardwareSlidersHTML(accentHex, barStyleClass = '') {
             const cpTokens = getControlPanelStyleTokens();
             const canSysBright = !!state.hardware.isSystemBrightness;
+            const badgeColor = cpTokens.isLightSurface ? '#047857' : '#6EE7B7';
             const permBadge = !canSysBright && window.AndroidBridge
-                ? `<button onclick="window.AndroidBridge.requestWriteSettingsPermission && window.AndroidBridge.requestWriteSettingsPermission()" class="text-[9px] px-2 py-0.5 rounded-full border border-white/20 text-white/80 hover:text-white">Unlock System</button>`
-                : `<span class="text-[9px] text-emerald-300 font-mono">${canSysBright ? 'System' : 'Window'}</span>`;
+                ? `<button onclick="window.AndroidBridge.requestWriteSettingsPermission && window.AndroidBridge.requestWriteSettingsPermission()" class="text-[9px] px-2 py-0.5 rounded-full border" style="border-color:${cpTokens.offTileBorder}; color:${cpTokens.subTextColor};">Unlock System</button>`
+                : `<span class="text-[9px] font-mono font-bold" style="color:${badgeColor};">${canSysBright ? 'System' : 'Window'}</span>`;
 
             return `
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div class="p-3 border space-y-1.5" style="background:${cpTokens.cardBg}; border-color:${cpTokens.offTileBorder}; border-radius:${Math.min(24, cpTokens.cardRadius)}px;">
-                        <div class="flex items-center justify-between text-[11px] text-white gap-1">
+                        <div class="flex items-center justify-between text-[11px] gap-1" style="color:${cpTokens.textColor};">
                             <span class="font-semibold flex items-center gap-1.5"><i class="ph-fill ph-sun" style="color:${accentHex};"></i> Brightness</span>
                             <div class="flex items-center gap-1.5">
                                 ${permBadge}
@@ -7518,15 +7766,15 @@
                             </div>
                         </div>
                         <input type="range" min="10" max="100" value="${state.controlBrightness}" oninput="setControlBrightness(this.value)"
-                               class="w-full cursor-pointer h-2 bg-white/10 rounded-lg ${barStyleClass}" style="accent-color:${accentHex};">
+                               class="w-full cursor-pointer h-2 rounded-lg ${barStyleClass}" style="background:${cpTokens.subtleBg}; accent-color:${accentHex};">
                     </div>
                     <div class="p-3 border space-y-1.5" style="background:${cpTokens.cardBg}; border-color:${cpTokens.offTileBorder}; border-radius:${Math.min(24, cpTokens.cardRadius)}px;">
-                        <div class="flex items-center justify-between text-[11px] text-white">
+                        <div class="flex items-center justify-between text-[11px]" style="color:${cpTokens.textColor};">
                             <span class="font-semibold flex items-center gap-1.5"><i class="ph-fill ph-speaker-high" style="color:${accentHex};"></i> Media Volume</span>
                             <span class="ctrl-volume-val font-mono font-bold" style="color:${accentHex};">${state.controlVolume}%</span>
                         </div>
                         <input type="range" min="0" max="100" value="${state.controlVolume}" oninput="setControlVolume(this.value)"
-                               class="w-full cursor-pointer h-2 bg-white/10 rounded-lg ${barStyleClass}" style="accent-color:${accentHex};">
+                               class="w-full cursor-pointer h-2 rounded-lg ${barStyleClass}" style="background:${cpTokens.subtleBg}; accent-color:${accentHex};">
                     </div>
                 </div>
             `;
@@ -7578,16 +7826,16 @@
                             <span class="text-[9px] font-bold block truncate opacity-75">${sub}</span>
                         </div>
                     </div>
-                    <span class="w-2 h-2 rounded-full ${on ? 'bg-current opacity-85' : 'bg-white/30'} shrink-0 ml-1"></span>
+                    <span class="w-2 h-2 rounded-full shrink-0 ml-1" style="background:${on ? 'currentColor' : cp.offTileBorder}; opacity:${on ? '0.85' : '1'};"></span>
                 </button>
             `;
 
             return `
-                <div class="space-y-3" style="font-family:var(--font-body);">
+                <div class="space-y-3" style="font-family:var(--font-body); color:${cp.textColor};">
                     <div class="flex items-center justify-between px-1 text-xs">
-                        <span class="font-bold text-white font-stylish-display">${clock.time24} • Expressive Center</span>
+                        <span class="font-bold font-stylish-display" style="color:${cp.textColor};">${clock.time24} • Expressive Center</span>
                         <span class="font-mono font-bold flex items-center gap-1" style="color:${cp.accent};">
-                            <i class="ph-fill ph-battery-charging text-emerald-400"></i> ${pct}
+                            <i class="ph-fill ph-battery-charging text-emerald-500"></i> ${pct}
                         </span>
                     </div>
 
@@ -7602,17 +7850,17 @@
 
                     ${buildHardwareSlidersHTML(cp.accent)}
 
-                    <div onclick="closeControlPanelOverlay(); openMiniApp('music');" class="p-3 border flex items-center justify-between gap-3 cursor-pointer hover:border-white/25" style="background:${cp.cardBg}; border-color:${cp.offTileBorder}; border-radius:${cp.cardRadius}px;">
+                    <div onclick="closeControlPanelOverlay(); openMiniApp('music');" class="p-3 border flex items-center justify-between gap-3 cursor-pointer" style="background:${cp.cardBg}; border-color:${cp.offTileBorder}; border-radius:${cp.cardRadius}px;">
                         <div class="flex items-center gap-2.5 min-w-0">
-                            <div class="w-10 h-10 rounded-2xl flex items-center justify-center text-white shrink-0 shadow" style="background: linear-gradient(135deg, ${cp.c2}, ${cp.c4});">
+                            <div class="w-10 h-10 rounded-2xl flex items-center justify-center text-white shrink-0 shadow" style="background: linear-gradient(135deg, ${cp.c2}, ${cp.rawAccent});">
                                 <i class="ph-fill ph-waveform text-xl ${state.musicPlaying ? 'animate-pulse' : ''}"></i>
                             </div>
                             <div class="min-w-0">
-                                <span class="text-xs font-bold text-white block truncate">Chroma Synth Audio</span>
-                                <span class="text-[10px] block truncate" style="color:${cp.accent};">${state.musicPlaying ? 'Playing Synth Loop' : 'Tap to open player'}</span>
+                                <span class="text-xs font-bold block truncate" style="color:${cp.textColor};">Audio Player</span>
+                                <span class="text-[10px] block truncate" style="color:${cp.accent};">${state.musicPlaying ? 'Playing Audio' : 'Tap to open Music app'}</span>
                             </div>
                         </div>
-                        <button onclick="event.stopPropagation(); toggleMusicSynth();" class="w-8 h-8 rounded-full text-black flex items-center justify-center shadow font-bold shrink-0" style="background:${cp.accent};">
+                        <button onclick="event.stopPropagation(); toggleMusicSynth();" class="w-8 h-8 rounded-full flex items-center justify-center shadow font-bold shrink-0" style="background:${cp.rawAccent}; color:${cp.accentTextColor};">
                             <i class="ph-fill ${state.musicPlaying ? 'ph-pause' : 'ph-play'}"></i>
                         </button>
                     </div>
@@ -7641,10 +7889,10 @@
             `;
 
             return `
-                <div class="space-y-3" style="font-family:var(--font-body);">
+                <div class="space-y-3" style="font-family:var(--font-body); color:${cp.textColor};">
                     <div class="flex items-center justify-between px-1 text-xs">
-                        <span class="font-bold text-white flex items-center gap-1.5 font-stylish-display"><i class="ph-fill ph-google-logo" style="color:${cp.accent};"></i> Pixel Quick Settings</span>
-                        <span class="text-slate-300 text-[11px]">Material You</span>
+                        <span class="font-bold flex items-center gap-1.5 font-stylish-display" style="color:${cp.textColor};"><i class="ph-fill ph-google-logo" style="color:${cp.accent};"></i> Pixel Quick Settings</span>
+                        <span class="text-[11px]" style="color:${cp.subTextColor};">Material You</span>
                     </div>
 
                     <div class="grid grid-cols-2 gap-2">
@@ -7674,9 +7922,9 @@
             `;
 
             return `
-                <div class="space-y-3" style="font-family:var(--font-body);">
+                <div class="space-y-3" style="font-family:var(--font-body); color:${cp.textColor};">
                     <div class="flex items-center justify-between px-1 text-xs">
-                        <span class="font-bold text-white flex items-center gap-1.5 font-stylish-display"><i class="ph-fill ph-apple-logo" style="color:${cp.accent};"></i> Control Panel</span>
+                        <span class="font-bold flex items-center gap-1.5 font-stylish-display" style="color:${cp.textColor};"><i class="ph-fill ph-apple-logo" style="color:${cp.accent};"></i> Control Panel</span>
                         <span class="text-[10px] uppercase font-mono tracking-wider" style="color:${cp.accent};">Liquid Glass</span>
                     </div>
 
@@ -7689,12 +7937,12 @@
                         </div>
 
                         <div onclick="closeControlPanelOverlay(); openMiniApp('music');" class="p-3 border backdrop-blur-2xl flex flex-col justify-between cursor-pointer" style="background:${cp.cardBg}; border-color:${cp.offTileBorder}; border-radius:${cp.cardRadius}px;">
-                            <span class="text-[10px] text-slate-300 font-semibold block">Audio Synth</span>
+                            <span class="text-[10px] font-semibold block" style="color:${cp.subTextColor};">Audio Player</span>
                             <div class="my-auto">
-                                <span class="text-xs font-bold text-white block truncate">${state.musicPlaying ? 'Playing Synth' : 'Ready to Play'}</span>
-                                <span class="text-[9px] block truncate" style="color:${cp.accent};">Built-in Synth Engine</span>
+                                <span class="text-xs font-bold block truncate" style="color:${cp.textColor};">${state.musicPlaying ? 'Playing Audio' : 'Open Music App'}</span>
+                                <span class="text-[9px] block truncate" style="color:${cp.accent};">System Media</span>
                             </div>
-                            <div class="flex items-center justify-around text-white text-sm pt-1 border-t border-white/10">
+                            <div class="flex items-center justify-around text-sm pt-1 border-t" style="color:${cp.textColor}; border-color:${cp.offTileBorder};">
                                 <i class="ph-fill ${state.musicPlaying ? 'ph-pause' : 'ph-play'} cursor-pointer" onclick="event.stopPropagation(); toggleMusicSynth();"></i>
                                 <i class="ph-fill ph-fast-forward cursor-pointer" onclick="event.stopPropagation(); changeMusicTrack(1);"></i>
                             </div>
@@ -7712,9 +7960,9 @@
             const cp = getControlPanelStyleTokens();
 
             return `
-                <div class="space-y-3" style="font-family:var(--font-body);">
+                <div class="space-y-3" style="font-family:var(--font-body); color:${cp.textColor};">
                     <div class="flex items-center justify-between px-1 text-xs">
-                        <span class="font-bold text-white flex items-center gap-1.5 font-stylish-display"><i class="ph-fill ph-stack" style="color:${cp.accent};"></i> HyperOS 2.0 Center</span>
+                        <span class="font-bold flex items-center gap-1.5 font-stylish-display" style="color:${cp.textColor};"><i class="ph-fill ph-stack" style="color:${cp.accent};"></i> HyperOS 2.0 Center</span>
                         <span class="text-[10px] font-mono" style="color:${cp.accent};">Super Island</span>
                     </div>
 
@@ -7782,15 +8030,15 @@
                         <i class="ph-bold ${icon} text-base"></i>
                         <span class="text-[11px] font-bold uppercase tracking-wider">${label}</span>
                     </div>
-                    <span class="w-2 h-2 rounded-full" style="background:${on ? cp.c3 : '#52525b'};"></span>
+                    <span class="w-2 h-2 rounded-full" style="background:${on ? cp.c3 : cp.offTileBorder};"></span>
                 </button>
             `;
 
             return `
-                <div class="space-y-3 font-mono">
+                <div class="space-y-3 font-mono" style="color:${cp.textColor};">
                     <div class="flex items-center justify-between px-1 text-xs">
-                        <span class="font-bold text-white uppercase tracking-widest flex items-center gap-1.5"><span class="w-2 h-2 rounded-full animate-pulse" style="background:${cp.c3};"></span> (NOTHING) OS 3.0</span>
-                        <span class="text-slate-300 text-[10px]">GLYPH v3</span>
+                        <span class="font-bold uppercase tracking-widest flex items-center gap-1.5" style="color:${cp.textColor};"><span class="w-2 h-2 rounded-full animate-pulse" style="background:${cp.c3};"></span> (NOTHING) OS 3.0</span>
+                        <span class="text-[10px]" style="color:${cp.subTextColor};">GLYPH v3</span>
                     </div>
 
                     <div class="grid grid-cols-2 gap-2">
@@ -7800,7 +8048,7 @@
                         ${dotTile('dnd', 'SOUND', 'ph-bell-slash', false)}
                     </div>
 
-                    ${buildHardwareSlidersHTML(cp.c3, 'rounded-none')}
+                    ${buildHardwareSlidersHTML(cp.accent, 'rounded-none')}
                 </div>
             `;
         }
@@ -7810,10 +8058,10 @@
             const t = state.controlToggles;
             const cp = getControlPanelStyleTokens();
             return `
-                <div class="space-y-3" style="font-family:var(--font-body);">
+                <div class="space-y-3" style="font-family:var(--font-body); color:${cp.textColor};">
                     <div class="flex items-center justify-between px-1 text-xs">
-                        <span class="font-bold text-white flex items-center gap-1.5 font-stylish-display"><i class="ph-fill ph-lightning" style="color:${cp.accent};"></i> POCO Turbo Center</span>
-                        <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-white/10" style="color:${cp.accent};">PERFORMANCE</span>
+                        <span class="font-bold flex items-center gap-1.5 font-stylish-display" style="color:${cp.textColor};"><i class="ph-fill ph-lightning" style="color:${cp.accent};"></i> POCO Turbo Center</span>
+                        <span class="text-[10px] font-mono px-2 py-0.5 rounded" style="background:${cp.subtleBg}; color:${cp.accent};">PERFORMANCE</span>
                     </div>
                     <div class="grid grid-cols-2 gap-2">
                         <button onclick="toggleControlTile('wifi')" class="p-3 border flex items-center justify-between" style="${cp.getTileStyle(t.wifi)}">
@@ -7843,10 +8091,10 @@
             const t = state.controlToggles;
             const cp = getControlPanelStyleTokens();
             return `
-                <div class="space-y-3" style="font-family:var(--font-body);">
+                <div class="space-y-3" style="font-family:var(--font-body); color:${cp.textColor};">
                     <div class="flex items-center justify-between px-1 text-xs">
-                        <span class="font-bold text-white flex items-center gap-1.5 font-stylish-display"><i class="ph-fill ph-drop-half-bottom" style="color:${cp.c3};"></i> ColorOS 15 Fluid</span>
-                        <span class="text-[10px] font-mono text-slate-300">Aquamorphic</span>
+                        <span class="font-bold flex items-center gap-1.5 font-stylish-display" style="color:${cp.textColor};"><i class="ph-fill ph-drop-half-bottom" style="color:${cp.accent};"></i> ColorOS 15 Fluid</span>
+                        <span class="text-[10px] font-mono" style="color:${cp.subTextColor};">Aquamorphic</span>
                     </div>
                     <div class="grid grid-cols-4 gap-2">
                         <button onclick="toggleControlTile('wifi')" class="p-2.5 border flex flex-col items-center gap-1" style="${cp.getTileStyle(t.wifi)}">
@@ -7862,7 +8110,7 @@
                             <i class="ph-fill ph-sun text-lg"></i><span class="text-[9px] font-bold">Display</span>
                         </button>
                     </div>
-                    ${buildHardwareSlidersHTML(cp.c3)}
+                    ${buildHardwareSlidersHTML(cp.accent)}
                 </div>
             `;
         }
@@ -7872,10 +8120,10 @@
             const t = state.controlToggles;
             const cp = getControlPanelStyleTokens();
             return `
-                <div class="space-y-3" style="font-family:var(--font-body);">
+                <div class="space-y-3" style="font-family:var(--font-body); color:${cp.textColor};">
                     <div class="flex items-center justify-between px-1 text-xs">
-                        <span class="font-bold text-white flex items-center gap-1.5 font-stylish-display"><i class="ph-fill ph-exclude" style="color:${cp.accent};"></i> OriginOS 5 Atomic</span>
-                        <span class="text-[10px] font-mono text-slate-300">System Deck</span>
+                        <span class="font-bold flex items-center gap-1.5 font-stylish-display" style="color:${cp.textColor};"><i class="ph-fill ph-exclude" style="color:${cp.accent};"></i> OriginOS 5 Atomic</span>
+                        <span class="text-[10px] font-mono" style="color:${cp.subTextColor};">System Deck</span>
                     </div>
                     <div class="grid grid-cols-2 gap-2">
                         <button onclick="toggleControlTile('wifi')" class="p-3 border flex items-center gap-2" style="${cp.getTileStyle(t.wifi)}">
@@ -7902,43 +8150,43 @@
             const batt = state.battery?.phone || {};
             const btCount = (state.battery?.connectedDevices || []).length;
             const pctStr = typeof batt.percentage === 'number' && batt.percentage >= 0 ? `${batt.percentage}%` : '--%';
-            const launcherStatus = state.hardware.isDefaultLauncher ? 'Active Default Home App' : 'Preview Mode (Tap Set as Home Launcher)';
+            const launcherStatus = state.hardware.isDefaultLauncher ? 'Active Default Home App' : 'Preview Mode (Tap Configure to Set as Home)';
 
             return `
-                <div class="space-y-2.5" style="font-family:var(--font-body);">
+                <div class="space-y-2.5" style="font-family:var(--font-body); color:${cp.textColor};">
                     <div class="flex items-center justify-between px-1 text-xs">
-                        <span class="font-bold text-white flex items-center gap-1.5 font-stylish-display"><i class="ph-fill ph-bell" style="color:${cp.accent};"></i> Live System Status</span>
-                        <span class="text-[10px] text-slate-300 font-mono">${OS_CONTROL_PANEL_META[osStyle]?.name || osStyle}</span>
+                        <span class="font-bold flex items-center gap-1.5 font-stylish-display" style="color:${cp.textColor};"><i class="ph-fill ph-bell" style="color:${cp.accent};"></i> Live System Status</span>
+                        <span class="text-[10px] font-mono" style="color:${cp.subTextColor};">${OS_CONTROL_PANEL_META[osStyle]?.name || osStyle}</span>
                     </div>
                     <div class="p-3 border flex items-center justify-between gap-2" style="background:${cp.cardBg}; border-color:${cp.offTileBorder}; border-radius:${cp.cardRadius}px;">
                         <div class="flex items-center gap-2.5">
-                            <i class="ph-fill ph-battery-charging text-lg text-emerald-400"></i>
+                            <i class="ph-fill ph-battery-charging text-lg text-emerald-500"></i>
                             <div>
-                                <span class="text-xs font-bold text-white block">Battery • ${pctStr}</span>
-                                <span class="text-[10px] text-slate-300">${batt.statusText || 'Reading...'} ${batt.temperature ? `• ${batt.temperature}` : ''}</span>
+                                <span class="text-xs font-bold block" style="color:${cp.textColor};">Battery • ${pctStr}</span>
+                                <span class="text-[10px]" style="color:${cp.subTextColor};">${batt.statusText || 'Reading...'} ${batt.temperature ? `• ${batt.temperature}` : ''}</span>
                             </div>
                         </div>
-                        <button onclick="openBatteryHubModal()" class="text-[10px] font-bold px-2.5 py-1 rounded-lg bg-white/10 text-white">History</button>
+                        <button onclick="openBatteryHubModal()" class="text-[10px] font-bold px-2.5 py-1 rounded-lg" style="background:${cp.subtleBg}; color:${cp.textColor};">History</button>
                     </div>
                     <div class="p-3 border flex items-center justify-between gap-2" style="background:${cp.cardBg}; border-color:${cp.offTileBorder}; border-radius:${cp.cardRadius}px;">
                         <div class="flex items-center gap-2.5">
-                            <i class="ph-fill ph-bluetooth text-lg text-sky-400"></i>
+                            <i class="ph-fill ph-bluetooth text-lg text-sky-500"></i>
                             <div>
-                                <span class="text-xs font-bold text-white block">Bluetooth Audio &amp; Accessories</span>
-                                <span class="text-[10px] text-slate-300">${btCount > 0 ? `${btCount} device(s) connected` : 'No accessories connected'}</span>
+                                <span class="text-xs font-bold block" style="color:${cp.textColor};">Bluetooth Audio &amp; Accessories</span>
+                                <span class="text-[10px]" style="color:${cp.subTextColor};">${btCount > 0 ? `${btCount} device(s) connected` : 'No accessories connected'}</span>
                             </div>
                         </div>
-                        <button onclick="openNativeSystemPanel('bluetooth')" class="text-[10px] font-bold px-2.5 py-1 rounded-lg bg-white/10 text-white">Settings</button>
+                        <button onclick="openNativeSystemPanel('bluetooth')" class="text-[10px] font-bold px-2.5 py-1 rounded-lg" style="background:${cp.subtleBg}; color:${cp.textColor};">Settings</button>
                     </div>
                     <div class="p-3 border flex items-center justify-between gap-2" style="background:${cp.cardBg}; border-color:${cp.offTileBorder}; border-radius:${cp.cardRadius}px;">
                         <div class="flex items-center gap-2.5">
                             <i class="ph-fill ph-house-line text-lg" style="color:${cp.accent};"></i>
                             <div>
-                                <span class="text-xs font-bold text-white block">ChromaOS Home Launcher</span>
-                                <span class="text-[10px] text-slate-300">${launcherStatus}</span>
+                                <span class="text-xs font-bold block" style="color:${cp.textColor};">ChromaOS Home Launcher</span>
+                                <span class="text-[10px]" style="color:${cp.subTextColor};">${launcherStatus}</span>
                             </div>
                         </div>
-                        <button onclick="window.AndroidBridge && window.AndroidBridge.openHomeChooser && window.AndroidBridge.openHomeChooser()" class="text-[10px] font-bold px-2.5 py-1 rounded-lg bg-white/10 text-white">Configure</button>
+                        <button onclick="window.AndroidBridge && window.AndroidBridge.openHomeChooser && window.AndroidBridge.openHomeChooser()" class="text-[10px] font-bold px-2.5 py-1 rounded-lg" style="background:${cp.subtleBg}; color:${cp.textColor};">Configure</button>
                     </div>
                 </div>
             `;

@@ -3,6 +3,7 @@ package com.example
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.view.WindowManager
 import com.example.data.WallpaperTarget
 import com.example.model.ChromaTheme
 import com.example.theme.ChromaThemeManager
@@ -83,14 +84,28 @@ class ExampleRobolectricTest {
             `package` = context.packageName
         }
         val resolvedHome = pm.queryIntentActivities(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
-        assertTrue("MainActivity must handle CATEGORY_HOME", resolvedHome.any { it.activityInfo.packageName == context.packageName })
+        assertTrue(
+            "HomeLauncherActivity must handle CATEGORY_HOME",
+            resolvedHome.any { it.activityInfo.name == HomeLauncherActivity::class.java.name }
+        )
+        assertFalse(
+            "MainActivity must NOT register CATEGORY_HOME filter",
+            resolvedHome.any { it.activityInfo.name == MainActivity::class.java.name }
+        )
 
         val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
             `package` = context.packageName
         }
         val resolvedLauncher = pm.queryIntentActivities(launcherIntent, 0)
-        assertTrue("MainActivity must also handle CATEGORY_LAUNCHER", resolvedLauncher.any { it.activityInfo.packageName == context.packageName })
+        assertTrue(
+            "MainActivity must handle CATEGORY_LAUNCHER",
+            resolvedLauncher.any { it.activityInfo.name == MainActivity::class.java.name }
+        )
+        assertFalse(
+            "HomeLauncherActivity must NOT appear as a separate app icon in CATEGORY_LAUNCHER",
+            resolvedLauncher.any { it.activityInfo.name == HomeLauncherActivity::class.java.name }
+        )
     }
 
     @Test
@@ -160,12 +175,21 @@ class ExampleRobolectricTest {
         assertEquals(parsed.lockDateStyle, reparsed.lockDateStyle)
         assertEquals(parsed.homePinnedPackages, reparsed.homePinnedPackages)
         assertEquals(parsed.dockPinnedPackages, reparsed.dockPinnedPackages)
+        val lightTheme = ChromaTheme.fromJson(
+            JSONObject().apply { put("controlSurfaceMode", "light-glass") }.toString()
+        )
+        assertEquals("light-glass", lightTheme.controlSurfaceMode)
+
+        val lightCardTheme = ChromaTheme.fromJson(
+            JSONObject().apply { put("controlSurfaceMode", "light-card") }.toString()
+        )
+        assertEquals("light-card", lightCardTheme.controlSurfaceMode)
     }
 
     @Test
     fun `verify ChromaThemeManager persists switches resets and returns honest apply outcome`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val manager1 = ChromaThemeManager(context)
+        val manager1 = ChromaThemeManager.getInstance(context)
         manager1.resetToDefault()
 
         val customJson = JSONObject().apply {
@@ -179,7 +203,7 @@ class ExampleRobolectricTest {
             put("drawerBackgroundMode", "light")
             put("drawerColumns", 5)
             put("drawerSortOrder", "system")
-            put("controlSurfaceMode", "solid-card")
+            put("controlSurfaceMode", "light-glass")
             put("controlButtonShape", "squircle")
             put("lockDateStyle", "long")
             put("wallpaperMode", "botanical")
@@ -187,38 +211,67 @@ class ExampleRobolectricTest {
 
         val outcome = manager1.applyTheme(customJson, applyWallpaper = false)
         assertTrue(outcome.success)
+        assertTrue(outcome.persistenceVerified)
         assertEquals("Matcha Botanical", outcome.theme.themeName)
         assertEquals("Matcha Botanical", manager1.themeFlow.value.themeName)
         assertTrue(outcome.appliedFeatures.any { it.contains("outlined") })
         assertTrue(outcome.appliedFeatures.any { it.contains("light") })
-        assertTrue(outcome.appliedFeatures.any { it.contains("solid-card") })
+        assertTrue(outcome.appliedFeatures.any { it.contains("light-glass") })
         assertTrue(outcome.restrictedFeatures.any { it.contains("Keyguard") })
+
+        // Verify missing custom wallpaper is reported honestly rather than faking success
+        val missingCustomJson = JSONObject().apply {
+            put("themeId", "custom-missing-wp")
+            put("themeName", "Incomplete Custom")
+            put("wallpaperMode", "custom")
+            put("customWallpaperDataUrl", "")
+        }.toString()
+        val failedWpOutcome = manager1.applyTheme(missingCustomJson, applyWallpaper = true)
+        assertTrue(failedWpOutcome.persistenceVerified)
+        assertFalse("Missing custom image must not claim wallpaperApplied=true", failedWpOutcome.wallpaperApplied)
+        assertFalse("Incomplete wallpaper apply must not report overall success=true", failedWpOutcome.success)
+        assertTrue(failedWpOutcome.summaryMessage.contains("not applied", ignoreCase = true))
 
         // Verify persistence across a new ChromaThemeManager instance
         val manager2 = ChromaThemeManager(context)
         val restored = manager2.getCurrentTheme()
-        assertEquals("matcha-botanical", restored.themeId)
-        assertEquals("space", restored.fontPack)
-        assertEquals("outlined", restored.iconStyle)
-        assertEquals("light", restored.drawerBackgroundMode)
-        assertEquals("solid-card", restored.controlSurfaceMode)
-        assertEquals("long", restored.lockDateStyle)
+        assertEquals("custom-missing-wp", restored.themeId)
 
-        val reset = manager2.resetToDefault()
+        val restoredMatcha = ChromaTheme.fromJson(customJson).validated()
+        manager2.saveThemeDraft(restoredMatcha.toJson().toString())
+        val manager3 = ChromaThemeManager(context)
+        val synced = manager3.getCurrentTheme()
+        assertEquals("matcha-botanical", synced.themeId)
+        assertEquals("space", synced.fontPack)
+        assertEquals("outlined", synced.iconStyle)
+        assertEquals("light", synced.drawerBackgroundMode)
+        assertEquals("light-glass", synced.controlSurfaceMode)
+        assertEquals("long", synced.lockDateStyle)
+
+        val reset = manager3.resetToDefault()
         assertNotEquals("matcha-botanical", reset.themeId)
         assertEquals("espresso-roast", reset.themeId)
     }
 
     @Test
-    fun `verify MainActivity bridge theme lifecycle preferences and system hardware payloads`() {
-        val controller = Robolectric.buildActivity(MainActivity::class.java).create()
-        val activity = controller.get()
-        val bridge = activity.ChromaAndroidBridge(activity)
+    fun `verify separated MainActivity customization and HomeLauncherActivity launcher lifecycle`() {
+        val mainController = Robolectric.buildActivity(MainActivity::class.java).create().start().resume()
+        val mainActivity = mainController.get()
+        val mainBridge = mainActivity.ChromaAndroidBridge(mainActivity)
 
-        val sysInfo = JSONObject(bridge.getSystemInfo())
+        assertEquals("customization", mainBridge.getActivityRole())
+        assertFalse("MainActivity must not report isLaunchedAsHome=true", mainBridge.isLaunchedAsHome())
+
+        val sysInfo = JSONObject(mainBridge.getSystemInfo())
         assertEquals("ChromaOS", sysInfo.getString("appName"))
+        assertEquals("customization", sysInfo.getString("activityRole"))
+        assertEquals("datastore", sysInfo.getString("themeStorage"))
         assertEquals(BuildConfig.VERSION_NAME, sysInfo.getString("versionName"))
         assertEquals(BuildConfig.VERSION_CODE, sysInfo.getInt("versionCode"))
+
+        val mainWallpaperFlagSet =
+            (mainActivity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER) != 0
+        assertFalse("Customization MainActivity must NOT show system wallpaper overlay", mainWallpaperFlagSet)
 
         val draftPayload = JSONObject().apply {
             put("themeId", "nordic-fjord")
@@ -226,62 +279,85 @@ class ExampleRobolectricTest {
             put("activeOs", "ios")
             put("iconStyle", "nothing")
             put("drawerBackgroundMode", "oled")
+            put("controlSurfaceMode", "light-glass")
             put("controlButtonShape", "rounded")
         }.toString()
 
-        val savedDraft = JSONObject(bridge.saveThemeDraft(draftPayload))
+        val savedDraft = JSONObject(mainBridge.saveThemeDraft(draftPayload))
         assertEquals("Nordic Fjord", savedDraft.getString("themeName"))
         assertEquals("nothing", savedDraft.getString("iconStyle"))
 
-        val currentTheme = JSONObject(bridge.getCurrentTheme())
+        val currentTheme = JSONObject(mainBridge.getCurrentTheme())
         assertEquals("nordic-fjord", currentTheme.getString("themeId"))
         assertEquals("oled", currentTheme.getString("drawerBackgroundMode"))
+        assertEquals("light-glass", currentTheme.getString("controlSurfaceMode"))
         assertEquals("rounded", currentTheme.getString("controlButtonShape"))
 
-        val loadedPrefs = JSONObject(bridge.loadPreferences())
-        assertEquals("Nordic Fjord", loadedPrefs.getString("themeName"))
+        val homeController = Robolectric.buildActivity(
+            HomeLauncherActivity::class.java,
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        ).create().start().resume()
+        val homeActivity = homeController.get()
+        val homeBridge = homeActivity.ChromaAndroidBridge(homeActivity)
 
-        val resetTheme = JSONObject(bridge.resetThemeToDefault())
-        assertEquals("espresso-roast", resetTheme.getString("themeId"))
+        assertEquals("launcher", homeBridge.getActivityRole())
+        assertTrue("HomeLauncherActivity must report isLaunchedAsHome=true", homeBridge.isLaunchedAsHome())
+        val homeWallpaperFlagSet =
+            (homeActivity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER) != 0
+        assertTrue("HomeLauncherActivity must enable FLAG_SHOW_WALLPAPER", homeWallpaperFlagSet)
 
-        val batteryPayload = JSONObject(bridge.getBatteryInfo())
+        // Shared singleton DataStore-backed ChromaThemeManager keeps HomeLauncherActivity synchronized
+        assertEquals("nordic-fjord", JSONObject(homeBridge.getCurrentTheme()).getString("themeId"))
+
+        // App Drawer list must never include HomeLauncherActivity itself
+        val appsJsonArr = JSONArray(homeActivity.buildInstalledAppsJsonSync())
+        val listedClasses = (0 until appsJsonArr.length()).map { appsJsonArr.getJSONObject(it).optString("activityName") }
+        assertFalse("HomeLauncherActivity must not appear as an app in drawer", listedClasses.contains(HomeLauncherActivity::class.java.name))
+
+        // Root Back press on HomeLauncherActivity must NOT finish Home
+        homeActivity.onBackPressedDispatcher.onBackPressed()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertFalse("HomeLauncherActivity must stay alive on root Back", homeActivity.isFinishing)
+
+        val batteryPayload = JSONObject(homeBridge.getBatteryInfo())
         assertTrue(batteryPayload.has("phone"))
         assertTrue(batteryPayload.has("connectedDevices"))
         assertTrue(batteryPayload.has("hasBtPermission"))
 
-        val hardwarePayload = JSONObject(bridge.getHardwareState())
+        val hardwarePayload = JSONObject(homeBridge.getHardwareState())
         assertTrue(hardwarePayload.has("volume"))
         assertTrue(hardwarePayload.has("brightness"))
         assertTrue(hardwarePayload.has("isDefaultLauncher"))
+        assertEquals("launcher", hardwarePayload.getString("activityRole"))
         assertEquals(BuildConfig.VERSION_NAME, hardwarePayload.getString("versionName"))
 
-        val launchMissing = JSONObject(bridge.launchApp("com.nonexistent.fake.pkg"))
+        val launchMissing = JSONObject(homeBridge.launchApp("com.nonexistent.fake.pkg"))
         assertFalse(launchMissing.getBoolean("success"))
         assertTrue(launchMissing.getString("error").isNotBlank())
 
-        val launchBadComp = JSONObject(bridge.launchComponent("com.nonexistent.fake.pkg", "com.nonexistent.fake.MainActivity"))
+        val launchBadComp = JSONObject(homeBridge.launchComponent("com.nonexistent.fake.pkg", "com.nonexistent.fake.MainActivity"))
         assertFalse(launchBadComp.getBoolean("success"))
         assertTrue(launchBadComp.getString("error").isNotBlank())
 
-        val flashResult = JSONObject(bridge.toggleFlashlight(true))
+        val flashResult = JSONObject(homeBridge.toggleFlashlight(true))
         assertTrue(flashResult.has("success"))
         assertTrue(flashResult.has("enabled"))
         assertTrue(flashResult.has("error"))
 
-        assertEquals(
-            "isLaunchedAsHome should reflect default launcher status on normal launch",
-            activity.isDefaultHomeLauncher(),
-            bridge.isLaunchedAsHome()
+        // Applying theme on MainActivity finishes only MainActivity and emits CATEGORY_HOME intent
+        val resetTheme = JSONObject(mainBridge.resetThemeToDefault())
+        assertEquals("espresso-roast", resetTheme.getString("themeId"))
+        mainActivity.finishCustomizationAndReturnHome()
+        assertTrue("MainActivity must finish after closing customization", mainActivity.isFinishing)
+        assertFalse("Finishing MainActivity must NOT finish HomeLauncherActivity", homeActivity.isFinishing)
+
+        val nextStartedIntent = org.robolectric.Shadows.shadowOf(mainActivity).nextStartedActivity
+        assertTrue(
+            "Closing customization must navigate to Android CATEGORY_HOME",
+            nextStartedIntent != null && nextStartedIntent.hasCategory(Intent.CATEGORY_HOME)
         )
 
-        val homeController = Robolectric.buildActivity(
-            MainActivity::class.java,
-            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        ).create()
-        val homeBridge = homeController.get().ChromaAndroidBridge(homeController.get())
-        assertTrue("Launching with CATEGORY_HOME must report isLaunchedAsHome=true", homeBridge.isLaunchedAsHome())
         homeController.destroy()
-
-        controller.destroy()
+        mainController.destroy()
     }
 }

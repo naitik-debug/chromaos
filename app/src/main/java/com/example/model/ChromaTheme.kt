@@ -99,7 +99,7 @@ data class ChromaTheme(
         val validDrawerModes = setOf("themed", "dark", "light", "oled")
         val validSearchStyles = setOf("pill", "rounded", "minimal")
         val validSortOrders = setOf("az", "za", "system")
-        val validControlSurfaces = setOf("themed-glass", "solid-card", "translucent", "high-contrast")
+        val validControlSurfaces = setOf("themed-glass", "solid-card", "translucent", "high-contrast", "light-glass", "light-card")
         val validControlShapes = setOf("pill", "rounded", "squircle", "sharp")
         val validControlIcons = setOf("filled", "tinted", "monochrome", "outlined")
         val validDateStyles = setOf("short", "long", "numeric", "minimal")
