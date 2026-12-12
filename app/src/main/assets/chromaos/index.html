@@ -2353,9 +2353,14 @@
                         <h3 class="text-base font-bold text-white font-stylish-display">Icon Geometry, Home Grid, Dock &amp; Drawer Lab</h3>
                         <p class="text-xs text-slate-300/80">Customize icon styles, shapes, spacing, home folders, dock styling, App Drawer layout, and fonts across ChromaOS.</p>
                     </div>
-                    <button onclick="resetChromaTheme()" class="glass-pill px-3 py-1.5 rounded-xl text-[11px] font-bold text-rose-200 border-rose-400/30 flex items-center gap-1">
-                        <i class="ph-bold ph-arrow-counter-clockwise"></i> Reset Theme
-                    </button>
+                    <div class="flex items-center gap-2">
+                        <button onclick="restorePreviousChromaTheme()" id="restorePreviousThemeBtn" class="glass-pill hidden px-3 py-1.5 rounded-xl text-[11px] font-bold text-amber-200 border-amber-400/30 flex items-center gap-1">
+                            <i class="ph-bold ph-clock-counter-clockwise"></i> Restore Previous
+                        </button>
+                        <button onclick="resetChromaTheme()" class="glass-pill px-3 py-1.5 rounded-xl text-[11px] font-bold text-rose-200 border-rose-400/30 flex items-center gap-1">
+                            <i class="ph-bold ph-arrow-counter-clockwise"></i> Reset Theme
+                        </button>
+                    </div>
                 </div>
 
                 <!-- Stylish Font Pairing Cards -->
@@ -3150,7 +3155,7 @@
                 state.homePinnedPackages = [...state.homePinnedPackages, pkg].slice(0, 20);
                 triggerApplyToast('Pinned shortcut to Home Screen');
             }
-            persistChromaState();
+            persistLauncherLayoutState();
             renderPhoneStage();
             const searchInput = document.getElementById('appDrawerSearchInput');
             filterAppDrawer(searchInput ? searchInput.value : '');
@@ -3167,7 +3172,7 @@
                 state.dockPinnedPackages = [...state.dockPinnedPackages.slice(-3), pkg];
                 triggerApplyToast('Pinned shortcut to Dock');
             }
-            persistChromaState();
+            persistLauncherLayoutState();
             renderPhoneStage();
             const searchInput = document.getElementById('appDrawerSearchInput');
             filterAppDrawer(searchInput ? searchInput.value : '');
@@ -4003,7 +4008,6 @@
             state.wallpaperMode = 'custom';
             if (target) state.wallpaperTarget = target;
             updateWallpaperControlButtons();
-            persistChromaState();
             renderPhoneStage();
         };
 
@@ -4244,7 +4248,83 @@
             }
         }
 
+        function syncRestorePreviousButton(explicitHasPrev) {
+            const btn = document.getElementById('restorePreviousThemeBtn');
+            if (!btn) return;
+            let hasPrev = false;
+            if (typeof explicitHasPrev === 'boolean') {
+                hasPrev = explicitHasPrev;
+            } else if (window.AndroidBridge && window.AndroidBridge.hasPreviousTheme) {
+                try { hasPrev = !!window.AndroidBridge.hasPreviousTheme(); } catch (e) {}
+            } else {
+                hasPrev = !!state._previousThemeSnapshot;
+            }
+            btn.classList.toggle('hidden', !hasPrev);
+        }
+
+        function applyDefaultThemeTokensToLocalState() {
+            state.themeId = PALETTES[0].id;
+            state.themeName = PALETTES[0].name;
+            state.activeOs = 'android17';
+            state.isCustomRemix = false;
+            state.activePaletteIndex = 0;
+            state.colors = [...PALETTES[0].colors];
+            state.activeFontPack = 'editorial';
+            state.iconStyle = 'tinted';
+            state.iconRadius = 'cookie';
+            state.iconScale = 54;
+            state.iconSpacing = 'balanced';
+            state.homeGridColumns = 4;
+            state.showFolders = true;
+            state.folderStyle = 'glass';
+            state.dockStyle = 'frosted';
+            state.dockOpacity = 0.72;
+            state.dockCornerRadius = 28;
+            state.drawerBackgroundMode = 'themed';
+            state.drawerColumns = 4;
+            state.drawerIconSize = 52;
+            state.drawerShowLabels = true;
+            state.drawerSearchStyle = 'pill';
+            state.drawerSortOrder = 'az';
+            state.drawerCornerRadius = 28;
+            state.controlPanelStyle = 'android17';
+            state.controlSurfaceMode = 'themed-glass';
+            state.controlButtonShape = 'pill';
+            state.controlCornerRadius = 22;
+            state.controlTransparency = 0.78;
+            state.controlIconAppearance = 'filled';
+            state.widgetOpacity = 0.88;
+            state.widgetCornerRadius = 24;
+            state.lockDateStyle = 'short';
+            state.lockTextColorMode = 'accent';
+            state.lockCustomTextColor = '#FFFFFF';
+            state.lockShowWidgets = true;
+            state.lockBackdropDim = 0.20;
+            state.wallpaperMode = 'mesh';
+            state.wallpaperTarget = 'both';
+            state.customWallpaperDataUrl = '';
+            state.homePinnedPackages = [];
+            state.dockPinnedPackages = [];
+        }
+
         function resetChromaTheme() {
+            state._previousThemeSnapshot = buildThemePayload();
+            if (window.AndroidBridge && window.AndroidBridge.resetThemeWithWallpaper) {
+                try {
+                    const nativeJson = window.AndroidBridge.resetThemeWithWallpaper();
+                    if (nativeJson) {
+                        applyThemeObjectToState(JSON.parse(nativeJson));
+                        state._hasUnappliedPreview = false;
+                        state._lastAppliedJson = nativeJson;
+                        state._lastAppliedEpochMs = state.updatedAtEpochMs || 0;
+                    }
+                    refreshAllThemeViews();
+                    updateSummaryLabels();
+                    syncRestorePreviousButton(true);
+                    return;
+                } catch (e) {}
+            }
+
             let nativeJson = null;
             if (window.AndroidBridge && window.AndroidBridge.resetThemeToDefault) {
                 try { nativeJson = window.AndroidBridge.resetThemeToDefault(); } catch (e) {}
@@ -4252,65 +4332,76 @@
             if (nativeJson) {
                 try {
                     applyThemeObjectToState(JSON.parse(nativeJson));
+                    state._hasUnappliedPreview = false;
+                    state._lastAppliedJson = nativeJson;
+                    state._lastAppliedEpochMs = state.updatedAtEpochMs || 0;
                 } catch (e) {}
             } else {
-                state.themeId = PALETTES[0].id;
-                state.themeName = PALETTES[0].name;
-                state.activeOs = 'android17';
-                state.isCustomRemix = false;
-                state.activePaletteIndex = 0;
-                state.colors = [...PALETTES[0].colors];
-                state.activeFontPack = 'editorial';
-                state.iconStyle = 'tinted';
-                state.iconRadius = 'cookie';
-                state.iconScale = 54;
-                state.iconSpacing = 'balanced';
-                state.homeGridColumns = 4;
-                state.showFolders = true;
-                state.folderStyle = 'glass';
-                state.dockStyle = 'frosted';
-                state.dockOpacity = 0.72;
-                state.dockCornerRadius = 28;
-                state.drawerBackgroundMode = 'themed';
-                state.drawerColumns = 4;
-                state.drawerIconSize = 52;
-                state.drawerShowLabels = true;
-                state.drawerSearchStyle = 'pill';
-                state.drawerSortOrder = 'az';
-                state.drawerCornerRadius = 28;
-                state.controlPanelStyle = 'android17';
-                state.controlSurfaceMode = 'themed-glass';
-                state.controlButtonShape = 'pill';
-                state.controlCornerRadius = 22;
-                state.controlTransparency = 0.78;
-                state.controlIconAppearance = 'filled';
-                state.widgetOpacity = 0.88;
-                state.widgetCornerRadius = 24;
-                state.lockDateStyle = 'short';
-                state.lockTextColorMode = 'accent';
-                state.lockCustomTextColor = '#FFFFFF';
-                state.lockShowWidgets = true;
-                state.lockBackdropDim = 0.20;
-                state.wallpaperMode = 'mesh';
-                state.wallpaperTarget = 'both';
-                state.customWallpaperDataUrl = '';
-                state.homePinnedPackages = [];
-                state.dockPinnedPackages = [];
+                applyDefaultThemeTokensToLocalState();
+                state._hasUnappliedPreview = false;
+                try { localStorage.setItem('chromaos_state', JSON.stringify(buildThemePayload())); } catch (e) {}
             }
             refreshAllThemeViews();
-            persistChromaState();
+            updateSummaryLabels();
+            syncRestorePreviousButton();
             triggerApplyToast('Reset ChromaOS theme to defaults');
+        }
+
+        function restorePreviousChromaTheme() {
+            if (window.AndroidBridge && window.AndroidBridge.restorePreviousTheme) {
+                try {
+                    if (window.AndroidBridge.hasPreviousTheme && !window.AndroidBridge.hasPreviousTheme()) {
+                        triggerApplyToast('No previous theme stored yet');
+                        syncRestorePreviousButton(false);
+                        return;
+                    }
+                    const nativeJson = window.AndroidBridge.restorePreviousTheme();
+                    if (nativeJson) {
+                        applyThemeObjectToState(JSON.parse(nativeJson));
+                        state._hasUnappliedPreview = false;
+                        state._lastAppliedJson = nativeJson;
+                        state._lastAppliedEpochMs = state.updatedAtEpochMs || 0;
+                    }
+                    refreshAllThemeViews();
+                    updateSummaryLabels();
+                    return;
+                } catch (e) {}
+            }
+            if (state._previousThemeSnapshot) {
+                const currentBackup = buildThemePayload();
+                applyThemeObjectToState(state._previousThemeSnapshot);
+                state._previousThemeSnapshot = currentBackup;
+                state._hasUnappliedPreview = false;
+                try { localStorage.setItem('chromaos_state', JSON.stringify(buildThemePayload())); } catch (e) {}
+                refreshAllThemeViews();
+                updateSummaryLabels();
+                syncRestorePreviousButton(true);
+                triggerApplyToast(`Restored previous theme: ${state.themeName}`);
+            } else {
+                triggerApplyToast('No previous theme stored yet');
+            }
         }
 
         window.onNativeThemeUpdated = function(themeObj) {
             try {
+                const rawStr = typeof themeObj === 'string' ? themeObj : JSON.stringify(themeObj);
                 const parsed = typeof themeObj === 'string' ? JSON.parse(themeObj) : themeObj;
                 if (!parsed || typeof parsed !== 'object') return;
-                if (typeof parsed.updatedAtEpochMs === 'number' && parsed.updatedAtEpochMs > 0 && parsed.updatedAtEpochMs === state.updatedAtEpochMs) {
+                const role = getNativeActivityRole();
+                const incomingEpoch = typeof parsed.updatedAtEpochMs === 'number' ? parsed.updatedAtEpochMs : 0;
+                if (role === 'customization' && state._hasUnappliedPreview && incomingEpoch > 0 && incomingEpoch === state._lastAppliedEpochMs) {
+                    return;
+                }
+                if (rawStr === state._lastAppliedJson && incomingEpoch > 0 && incomingEpoch === state._lastAppliedEpochMs) {
                     return;
                 }
                 applyThemeObjectToState(parsed);
+                state._hasUnappliedPreview = false;
+                state._lastAppliedEpochMs = incomingEpoch;
+                state._lastAppliedJson = rawStr;
                 refreshAllThemeViews();
+                updateSummaryLabels();
+                syncRestorePreviousButton();
             } catch (e) {}
         };
 
@@ -4320,19 +4411,32 @@
                 if (!outcome) return;
                 if (outcome.theme) {
                     applyThemeObjectToState(outcome.theme);
+                    state._hasUnappliedPreview = false;
+                    state._lastAppliedEpochMs = outcome.theme.updatedAtEpochMs || Date.now();
+                    state._lastAppliedJson = JSON.stringify(outcome.theme);
                     refreshAllThemeViews();
+                    updateSummaryLabels();
                 }
+                syncRestorePreviousButton(outcome.hasPreviousTheme);
                 const isFullSuccess = outcome.success !== false;
                 const strip = document.getElementById('applyOutcomeStatusStrip');
                 if (strip) {
                     strip.classList.remove('hidden');
                     const appliedCnt = Array.isArray(outcome.appliedFeatures) ? outcome.appliedFeatures.length : 0;
+                    const wpParts = [];
+                    if (typeof outcome.homeWallpaperApplied === 'boolean') {
+                        wpParts.push(`Home WP: ${outcome.homeWallpaperApplied ? 'Updated' : 'Unchanged'}`);
+                    }
+                    if (typeof outcome.lockWallpaperApplied === 'boolean') {
+                        wpParts.push(`Lock WP: ${outcome.lockWallpaperApplied ? 'Updated' : 'OEM Locked'}`);
+                    }
+                    const wpDetail = wpParts.length ? ` • ${wpParts.join(' | ')}` : '';
                     const restrictMsg = Array.isArray(outcome.restrictedFeatures) && outcome.restrictedFeatures.length > 0
-                        ? ` Note: ${outcome.restrictedFeatures[0]}`
+                        ? ` Note: ${outcome.restrictedFeatures.slice(0, 2).join(' ')}`
                         : '';
                     const headingCls = isFullSuccess ? 'text-emerald-300' : 'text-amber-300';
                     const glyph = isFullSuccess ? '✓' : '!';
-                    strip.innerHTML = `<strong class="${headingCls}">${glyph} ${escapeHtmlAttr(outcome.summaryMessage || 'Theme updated')}</strong> <span class="text-slate-300">(${appliedCnt} ChromaOS subsystems updated.${escapeHtmlAttr(restrictMsg)})</span>`;
+                    strip.innerHTML = `<strong class="${headingCls}">${glyph} ${escapeHtmlAttr(outcome.summaryMessage || 'Theme updated')}</strong> <span class="text-slate-300">(${appliedCnt} ChromaOS subsystems updated${escapeHtmlAttr(wpDetail)}.${escapeHtmlAttr(restrictMsg)})</span>`;
                 }
                 if (outcome.summaryMessage) {
                     triggerApplyToast(outcome.summaryMessage);
@@ -4341,6 +4445,9 @@
         };
 
         function initApp() {
+            state._hasUnappliedPreview = false;
+            state._lastAppliedEpochMs = 0;
+            state._lastAppliedJson = '';
             try {
                 let saved = null;
                 if (window.AndroidBridge && window.AndroidBridge.getCurrentTheme) {
@@ -4355,6 +4462,8 @@
                 if (saved) {
                     const parsed = JSON.parse(saved);
                     applyThemeObjectToState(parsed);
+                    state._lastAppliedEpochMs = typeof parsed.updatedAtEpochMs === 'number' ? parsed.updatedAtEpochMs : 0;
+                    state._lastAppliedJson = saved;
                 }
             } catch (e) {}
 
@@ -4419,6 +4528,7 @@
             try { renderPhoneStage(); } catch(e) {}
             try { attachScreenSwipeGestures(); } catch(e) {}
             try { highlightBottomNav('phone'); } catch(e) {}
+            try { syncRestorePreviousButton(); } catch(e) {}
             if (window.AndroidBridge && getNativeActivityRole() === 'launcher') {
                 enterFullscreenPhoneMode(true);
             }
@@ -4429,12 +4539,22 @@
                     if (!latestJson) return;
                     const parsed = JSON.parse(latestJson);
                     if (parsed && typeof parsed === 'object') {
-                        const changed = parsed.updatedAtEpochMs !== state.updatedAtEpochMs || parsed.themeId !== state.themeId;
+                        const incomingEpoch = typeof parsed.updatedAtEpochMs === 'number' ? parsed.updatedAtEpochMs : 0;
+                        const role = getNativeActivityRole();
+                        if (role === 'customization' && state._hasUnappliedPreview && incomingEpoch > 0 && incomingEpoch === state._lastAppliedEpochMs) {
+                            return;
+                        }
+                        const changed = latestJson !== state._lastAppliedJson || incomingEpoch !== state._lastAppliedEpochMs;
                         if (changed) {
                             applyThemeObjectToState(parsed);
+                            state._hasUnappliedPreview = false;
+                            state._lastAppliedEpochMs = incomingEpoch;
+                            state._lastAppliedJson = latestJson;
                             refreshAllThemeViews();
+                            updateSummaryLabels();
                         }
                     }
+                    syncRestorePreviousButton();
                 } catch (e) {}
             }
             window.onNativeResume = function() {
@@ -4578,7 +4698,10 @@
             const badgeEl = document.getElementById('activeOsBadge');
             if (badgeEl) badgeEl.textContent = `${osLabel} • ${STYLISH_FONT_PACKS[state.activeFontPack].name}`;
             const sumEl = document.getElementById('summaryConfigLabel');
-            if (sumEl) sumEl.textContent = `${osLabel} • ${palLabel}`;
+            if (sumEl) {
+                const previewNote = state._hasUnappliedPreview ? ' (Preview — tap Apply OS)' : '';
+                sumEl.textContent = `${osLabel} • ${palLabel}${previewNote}`;
+            }
             updateHiddenCounterBanner();
         }
 
@@ -7152,9 +7275,15 @@
 
         function triggerMasterApplyFlow() {
             try {
+                if (state._lastAppliedJson) {
+                    try { state._previousThemeSnapshot = JSON.parse(state._lastAppliedJson); } catch (e) {}
+                }
                 state.updatedAtEpochMs = Date.now();
                 const payload = buildThemePayload();
                 const payloadJson = JSON.stringify(payload);
+                state._hasUnappliedPreview = false;
+                state._lastAppliedEpochMs = payload.updatedAtEpochMs;
+                state._lastAppliedJson = payloadJson;
                 localStorage.setItem('chromaos_state', payloadJson);
 
                 if (window.AndroidBridge) {
@@ -7177,12 +7306,16 @@
                     }
                 } else {
                     window.onNativeThemeApplied({
+                        success: true,
+                        hasPreviousTheme: !!state._previousThemeSnapshot,
+                        theme: payload,
                         summaryMessage: `Applied "${payload.themeName}" across ChromaOS`,
                         appliedFeatures: ['Palette tokens', 'Typography', 'Icons & Grid', 'App Drawer', 'Control Panel', 'Lock Preview'],
                         restrictedFeatures: ['Running outside native Android host; system wallpaper requires Android device']
                     });
                 }
                 refreshAllThemeViews();
+                updateSummaryLabels();
             } catch (err) {
                 console.error("Theme apply error:", err);
                 triggerApplyToast("Theme updated locally");
@@ -7233,15 +7366,29 @@
             }, 2600);
         }
 
+        function persistLauncherLayoutState() {
+            try {
+                const jsonStr = JSON.stringify(buildThemePayload());
+                if (window.AndroidBridge && window.AndroidBridge.saveLauncherLayout) {
+                    window.AndroidBridge.saveLauncherLayout(jsonStr);
+                } else if (!window.AndroidBridge) {
+                    localStorage.setItem('chromaos_state', jsonStr);
+                }
+            } catch (e) {}
+        }
+
         function persistChromaState() {
             try {
-                state.updatedAtEpochMs = Date.now();
-                const jsonStr = JSON.stringify(buildThemePayload());
-                localStorage.setItem('chromaos_state', jsonStr);
-                if (window.AndroidBridge && window.AndroidBridge.saveThemeDraft) {
-                    window.AndroidBridge.saveThemeDraft(jsonStr);
-                } else if (window.AndroidBridge && window.AndroidBridge.savePreferences) {
-                    window.AndroidBridge.savePreferences(jsonStr);
+                const role = getNativeActivityRole();
+                if (window.AndroidBridge && role === 'launcher') {
+                    persistLauncherLayoutState();
+                    return;
+                }
+                // Studio edits stay in live preview until user presses Apply OS / Apply Theme
+                state._hasUnappliedPreview = true;
+                updateSummaryLabels();
+                if (!window.AndroidBridge) {
+                    localStorage.setItem('chromaos_preview_state', JSON.stringify(buildThemePayload()));
                 }
             } catch(e) {}
         }

@@ -81,6 +81,9 @@ abstract class BaseChromaWebActivity : ComponentActivity() {
     @Volatile
     protected var cachedInstalledAppsJson: String = "[]"
     @Volatile
+    protected var appsCacheDirty: Boolean = true
+    private val iconDataUriCache = ConcurrentHashMap<String, String>()
+    @Volatile
     protected var launchedFromHomeIntent: Boolean = false
     private var pendingWallpaperTarget: WallpaperTarget = WallpaperTarget.BOTH
     private var isTorchEnabled: Boolean = false
@@ -104,10 +107,16 @@ abstract class BaseChromaWebActivity : ComponentActivity() {
                         val updated = themeManager.getCurrentTheme().copy(
                             wallpaperMode = "custom",
                             wallpaperTarget = target.name.lowercase(),
-                            customWallpaperDataUrl = picked.previewDataUri
+                            customWallpaperDataUrl = picked.previewDataUri,
+                            updatedAtEpochMs = System.currentTimeMillis()
                         )
                         themeManager.saveThemeDraft(updated.toJson().toString())
-                        Toast.makeText(this@BaseChromaWebActivity, picked.message, Toast.LENGTH_SHORT).show()
+                        val feedback = if (picked.restrictionReason.isNotBlank()) {
+                            "${picked.message} (${picked.restrictionReason})"
+                        } else {
+                            picked.message
+                        }
+                        Toast.makeText(this@BaseChromaWebActivity, feedback, Toast.LENGTH_LONG).show()
                         if (::webView.isInitialized) {
                             val escapedUri = JSONObject.quote(picked.previewDataUri)
                             val escapedTarget = JSONObject.quote(target.name.lowercase())
@@ -231,6 +240,7 @@ abstract class BaseChromaWebActivity : ComponentActivity() {
 
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            appsCacheDirty = true
             refreshInstalledAppsCacheAsync(notifyWeb = true)
         }
     }
@@ -241,19 +251,7 @@ abstract class BaseChromaWebActivity : ComponentActivity() {
         finish()
     }
 
-    fun hasBluetoothPermission(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            ContextCompat.checkSelfPermission(
-                this,
-                android.Manifest.permission.BLUETOOTH_CONNECT
-            ) == PackageManager.PERMISSION_GRANTED
-        } else {
-            ContextCompat.checkSelfPermission(
-                this,
-                android.Manifest.permission.BLUETOOTH
-            ) == PackageManager.PERMISSION_GRANTED
-        }
-    }
+    fun hasBluetoothPermission(): Boolean = themeManager.permissionManager.hasBluetoothPermission()
 
     fun requestBluetoothPermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasBluetoothPermission()) {
@@ -266,9 +264,7 @@ abstract class BaseChromaWebActivity : ComponentActivity() {
         }
     }
 
-    fun hasWriteSettingsPermission(): Boolean {
-        return Settings.System.canWrite(this)
-    }
+    fun hasWriteSettingsPermission(): Boolean = themeManager.permissionManager.hasWriteSettingsPermission()
 
     fun requestWriteSettingsPermission() {
         Toast.makeText(
@@ -286,17 +282,7 @@ abstract class BaseChromaWebActivity : ComponentActivity() {
         }
     }
 
-    fun isDefaultHomeLauncher(): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val roleManager = getSystemService(RoleManager::class.java)
-            if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_HOME)) {
-                return roleManager.isRoleHeld(RoleManager.ROLE_HOME)
-            }
-        }
-        val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        val res = packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
-        return res?.activityInfo?.packageName == packageName
-    }
+    fun isDefaultHomeLauncher(): Boolean = themeManager.permissionManager.isDefaultHomeLauncher()
 
     fun navigateToAndroidHomeScreen() {
         val homeIntent = Intent(Intent.ACTION_MAIN).apply {
@@ -512,7 +498,9 @@ abstract class BaseChromaWebActivity : ComponentActivity() {
         notifyThemeChanged(themeManager.getCurrentTheme().toJson().toString())
         notifyBatteryChanged()
         notifyHardwareChanged()
-        refreshInstalledAppsCacheAsync(notifyWeb = true)
+        if (appsCacheDirty || cachedInstalledAppsJson == "[]") {
+            refreshInstalledAppsCacheAsync(notifyWeb = true)
+        }
         evaluateJs("window.onNativeResume && window.onNativeResume();")
     }
 
@@ -657,10 +645,15 @@ abstract class BaseChromaWebActivity : ComponentActivity() {
                     } else {
                         info.label?.toString()?.ifBlank { pkg } ?: pkg
                     }
-                    val drawable = runCatching { info.getIcon(0) }.getOrNull()
-                        ?: runCatching { pm.getActivityIcon(component) }.getOrNull()
                     val isSystemApp = (appInfo.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
-                    val iconUri = if (drawable != null) encodeDrawableToDataUri(drawable) else ""
+                    val iconCacheKey = "$pkg/$actName/${appInfo.sourceDir ?: ""}"
+                    val iconUri = iconDataUriCache[iconCacheKey] ?: run {
+                        val drawable = runCatching { info.getIcon(0) }.getOrNull()
+                            ?: runCatching { pm.getActivityIcon(component) }.getOrNull()
+                        val encoded = if (drawable != null) encodeDrawableToDataUri(drawable) else ""
+                        if (encoded.isNotEmpty()) iconDataUriCache[iconCacheKey] = encoded
+                        encoded
+                    }
 
                     items.add(
                         JSONObject().apply {
@@ -706,9 +699,14 @@ abstract class BaseChromaWebActivity : ComponentActivity() {
                     } else {
                         info.loadLabel(pm)?.toString()?.ifBlank { pkg } ?: pkg
                     }
-                    val drawable = runCatching { info.loadIcon(pm) }.getOrNull()
                     val isSystemApp = appInfo != null && (appInfo.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
-                    val iconUri = if (drawable != null) encodeDrawableToDataUri(drawable) else ""
+                    val iconCacheKey = "$pkg/$actName/${appInfo?.sourceDir ?: ""}"
+                    val iconUri = iconDataUriCache[iconCacheKey] ?: run {
+                        val drawable = runCatching { info.loadIcon(pm) }.getOrNull()
+                        val encoded = if (drawable != null) encodeDrawableToDataUri(drawable) else ""
+                        if (encoded.isNotEmpty()) iconDataUriCache[iconCacheKey] = encoded
+                        encoded
+                    }
 
                     items.add(
                         JSONObject().apply {
@@ -728,6 +726,7 @@ abstract class BaseChromaWebActivity : ComponentActivity() {
 
             val arr = JSONArray()
             items.forEach { arr.put(it) }
+            appsCacheDirty = false
             arr.toString()
         } catch (_: Exception) {
             "[]"
@@ -985,21 +984,19 @@ abstract class BaseChromaWebActivity : ComponentActivity() {
             }
 
             val dm = resources.displayMetrics
-            val res = wallpaperHelper.applyThemeWallpaperBitmap(
+            val res = wallpaperHelper.applyThemeWallpaperDetailed(
                 colors = parsedColors,
                 wallpaperMode = wallpaperMode,
                 whichScreen = WallpaperTarget.fromString(target),
                 width = dm.widthPixels.coerceAtLeast(1080),
                 height = dm.heightPixels.coerceAtLeast(1920)
             )
-            res.fold(
-                onSuccess = { msg ->
-                    Toast.makeText(this@BaseChromaWebActivity, msg, Toast.LENGTH_SHORT).show()
-                },
-                onFailure = { err ->
-                    Toast.makeText(this@BaseChromaWebActivity, err.message ?: "Wallpaper update restricted", Toast.LENGTH_SHORT).show()
-                }
-            )
+            val feedback = if (res.restrictionReason.isNotBlank()) {
+                "${res.message}. ${res.restrictionReason}"
+            } else {
+                res.message
+            }
+            Toast.makeText(this@BaseChromaWebActivity, feedback, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -1329,6 +1326,32 @@ abstract class BaseChromaWebActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
+        fun saveLauncherLayout(layoutJson: String): String {
+            return try {
+                activity.themeManager.saveLauncherLayout(layoutJson).toJson().toString()
+            } catch (_: Exception) {
+                "{}"
+            }
+        }
+
+        @JavascriptInterface
+        fun hasPreviousTheme(): Boolean = activity.themeManager.hasPreviousTheme()
+
+        @JavascriptInterface
+        fun restorePreviousTheme(): String {
+            val dm = activity.resources.displayMetrics
+            activity.lifecycleScope.launch {
+                val outcome = activity.themeManager.restorePreviousTheme(
+                    applyWallpaper = true,
+                    widthPx = dm.widthPixels.coerceAtLeast(1080),
+                    heightPx = dm.heightPixels.coerceAtLeast(1920)
+                )
+                dispatchThemeApplyOutcome(outcome)
+            }
+            return (activity.themeManager.getPreviousTheme() ?: activity.themeManager.getCurrentTheme()).toJson().toString()
+        }
+
+        @JavascriptInterface
         fun resetThemeToDefault(): String {
             return try {
                 activity.themeManager.resetToDefault().toJson().toString()
@@ -1338,8 +1361,25 @@ abstract class BaseChromaWebActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
+        fun resetThemeWithWallpaper(): String {
+            val dm = activity.resources.displayMetrics
+            activity.lifecycleScope.launch {
+                val outcome = activity.themeManager.resetToDefaultAndApply(
+                    applyWallpaper = true,
+                    widthPx = dm.widthPixels.coerceAtLeast(1080),
+                    heightPx = dm.heightPixels.coerceAtLeast(1920)
+                )
+                dispatchThemeApplyOutcome(outcome)
+            }
+            return com.example.model.ChromaTheme().validated().toJson().toString()
+        }
+
+        @JavascriptInterface
+        fun getPermissionDiagnostics(): String = activity.themeManager.permissionManager.getCapabilitiesJson()
+
+        @JavascriptInterface
         fun applyTheme(themeJson: String): String {
-            val savedTheme = activity.themeManager.saveThemeDraft(themeJson)
+            val previewValidated = com.example.model.ChromaTheme.fromJson(themeJson).validated()
             val dm = activity.resources.displayMetrics
             activity.lifecycleScope.launch {
                 val outcome = activity.themeManager.applyTheme(
@@ -1348,19 +1388,23 @@ abstract class BaseChromaWebActivity : ComponentActivity() {
                     widthPx = dm.widthPixels.coerceAtLeast(1080),
                     heightPx = dm.heightPixels.coerceAtLeast(1920)
                 )
-                val quotedOutcome = JSONObject.quote(outcome.toJsonString())
-                Toast.makeText(activity, outcome.summaryMessage, Toast.LENGTH_SHORT).show()
-                if (activity::webView.isInitialized) {
-                    activity.webView.post {
-                        activity.webView.evaluateJavascript(
-                            "window.onNativeThemeApplied && window.onNativeThemeApplied($quotedOutcome);",
-                            null
-                        )
-                    }
-                }
-                activity.onThemeAppliedByBridge(outcome)
+                dispatchThemeApplyOutcome(outcome)
             }
-            return savedTheme.toJson().toString()
+            return previewValidated.toJson().toString()
+        }
+
+        private fun dispatchThemeApplyOutcome(outcome: ChromaThemeManager.ThemeApplyOutcome) {
+            val quotedOutcome = JSONObject.quote(outcome.toJsonString())
+            Toast.makeText(activity, outcome.summaryMessage, Toast.LENGTH_LONG).show()
+            if (activity::webView.isInitialized) {
+                activity.webView.post {
+                    activity.webView.evaluateJavascript(
+                        "window.onNativeThemeApplied && window.onNativeThemeApplied($quotedOutcome);",
+                        null
+                    )
+                }
+            }
+            activity.onThemeAppliedByBridge(outcome)
         }
 
         @JavascriptInterface
@@ -1378,6 +1422,8 @@ abstract class BaseChromaWebActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun refreshInstalledApps(): String {
+            activity.iconDataUriCache.clear()
+            activity.appsCacheDirty = true
             val fresh = activity.buildInstalledAppsJsonSync()
             activity.cachedInstalledAppsJson = fresh
             activity.notifyInstalledAppsChanged()

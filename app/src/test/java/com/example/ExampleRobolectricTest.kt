@@ -344,7 +344,29 @@ class ExampleRobolectricTest {
         assertTrue(flashResult.has("enabled"))
         assertTrue(flashResult.has("error"))
 
-        // Applying theme on MainActivity finishes only MainActivity and emits CATEGORY_HOME intent
+        // Applying theme on MainActivity keeps MainActivity open so result UI stays visible
+        val sampleOutcome = ChromaThemeManager.ThemeApplyOutcome(
+            success = true,
+            persistenceVerified = true,
+            wallpaperApplied = true,
+            homeWallpaperApplied = true,
+            lockWallpaperApplied = true,
+            wallpaperMessage = "System wallpaper updated (Home & Lock)",
+            hasPreviousTheme = true,
+            theme = ChromaTheme.fromJson(draftPayload).validated(),
+            appliedFeatures = listOf("ChromaOS palette"),
+            restrictedFeatures = listOf("OEM status bar")
+        )
+        mainActivity.onThemeAppliedByBridge(sampleOutcome)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertFalse("MainActivity must stay open after Apply so user sees actual outcome", mainActivity.isFinishing)
+
+        val diagJson = JSONObject(homeBridge.getPermissionDiagnostics())
+        assertTrue(diagJson.has("isWallpaperSupported"))
+        assertTrue(diagJson.has("isSetWallpaperAllowed"))
+        assertTrue(diagJson.getJSONArray("oemLimitations").length() >= 3)
+
+        // Reset and explicit finishCustomizationAndReturnHome still returns to CATEGORY_HOME cleanly
         val resetTheme = JSONObject(mainBridge.resetThemeToDefault())
         assertEquals("espresso-roast", resetTheme.getString("themeId"))
         mainActivity.finishCustomizationAndReturnHome()
@@ -359,5 +381,62 @@ class ExampleRobolectricTest {
 
         homeController.destroy()
         mainController.destroy()
+    }
+
+    @Test
+    fun `verify previous theme snapshot restore resetToDefaultAndApply and layout-only save`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val manager = ChromaThemeManager.getInstance(context)
+        manager.resetToDefault()
+
+        // Apply Theme A (matcha-botanical)
+        val themeAJson = JSONObject().apply {
+            put("themeId", "matcha-botanical")
+            put("themeName", "Matcha Botanical")
+            put("fontPack", "space")
+            put("iconStyle", "outlined")
+        }.toString()
+        val outcomeA = manager.applyTheme(themeAJson, applyWallpaper = false)
+        assertTrue(outcomeA.success)
+        assertTrue("Applying Matcha over default should record previous snapshot", manager.hasPreviousTheme())
+        assertEquals("espresso-roast", manager.getPreviousTheme()?.themeId)
+
+        // Apply Theme B (abyssal-lagoon)
+        val themeBJson = JSONObject().apply {
+            put("themeId", "abyssal-lagoon")
+            put("themeName", "Abyssal Lagoon")
+            put("fontPack", "ndot")
+            put("controlSurfaceMode", "high-contrast")
+        }.toString()
+        val outcomeB = manager.applyTheme(themeBJson, applyWallpaper = false)
+        assertTrue(outcomeB.success)
+        assertTrue(outcomeB.hasPreviousTheme)
+        assertEquals("matcha-botanical", manager.getPreviousTheme()?.themeId)
+
+        // Saving desktop layout/pins only must NOT alter active theme identity, font, or palette
+        val layoutOnlyJson = JSONObject().apply {
+            put("themeId", "unapplied-preview-id")
+            put("themeName", "Unapplied Preview")
+            put("fontPack", "syne")
+            put("homePinnedPackages", JSONArray(listOf("com.android.settings", "com.android.dialer")))
+            put("dockPinnedPackages", JSONArray(listOf("com.android.chrome")))
+        }.toString()
+        val afterLayout = manager.saveLauncherLayout(layoutOnlyJson)
+        assertEquals("abyssal-lagoon", afterLayout.themeId)
+        assertEquals("ndot", afterLayout.fontPack)
+        assertEquals(listOf("com.android.settings", "com.android.dialer"), afterLayout.homePinnedPackages)
+        assertEquals(listOf("com.android.chrome"), afterLayout.dockPinnedPackages)
+
+        // Restore previous returns to Matcha Botanical
+        val restoredOutcome = manager.restorePreviousTheme(applyWallpaper = false)
+        assertTrue(restoredOutcome.success)
+        assertEquals("matcha-botanical", restoredOutcome.theme.themeId)
+        assertEquals("Matcha Botanical", manager.getCurrentTheme().themeName)
+
+        // Reset to default and verify previous snapshot still holds Matcha Botanical
+        val resetOutcome = manager.resetToDefaultAndApply(applyWallpaper = false)
+        assertTrue(resetOutcome.persistenceVerified)
+        assertEquals("espresso-roast", resetOutcome.theme.themeId)
+        assertEquals("matcha-botanical", manager.getPreviousTheme()?.themeId)
     }
 }

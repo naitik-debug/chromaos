@@ -1,9 +1,7 @@
 package com.example.theme
 
-import android.app.WallpaperManager
 import android.content.Context
 import android.graphics.Color
-import android.provider.Settings
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
@@ -35,6 +33,7 @@ class ChromaThemeManager(private val context: Context) {
     private val dataStore: DataStore<Preferences> = getOrCreateDataStore(appContext)
     private val persistenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val wallpaperHelper = WallpaperHelper(appContext)
+    val permissionManager = ThemePermissionManager(appContext)
 
     private val _themeFlow = MutableStateFlow(loadPersistedTheme())
     val themeFlow: StateFlow<ChromaTheme> = _themeFlow.asStateFlow()
@@ -61,7 +60,10 @@ class ChromaThemeManager(private val context: Context) {
         val success: Boolean,
         val persistenceVerified: Boolean,
         val wallpaperApplied: Boolean,
+        val homeWallpaperApplied: Boolean,
+        val lockWallpaperApplied: Boolean,
         val wallpaperMessage: String,
+        val hasPreviousTheme: Boolean,
         val theme: ChromaTheme,
         val appliedFeatures: List<String>,
         val restrictedFeatures: List<String>
@@ -74,7 +76,10 @@ class ChromaThemeManager(private val context: Context) {
                 put("success", success)
                 put("persistenceVerified", persistenceVerified)
                 put("wallpaperApplied", wallpaperApplied)
+                put("homeWallpaperApplied", homeWallpaperApplied)
+                put("lockWallpaperApplied", lockWallpaperApplied)
                 put("wallpaperMessage", wallpaperMessage)
+                put("hasPreviousTheme", hasPreviousTheme)
                 put("theme", theme.toJson())
                 put("appliedFeatures", JSONArray(appliedFeatures))
                 put("restrictedFeatures", JSONArray(restrictedFeatures))
@@ -97,8 +102,18 @@ class ChromaThemeManager(private val context: Context) {
     fun getCurrentTheme(): ChromaTheme = _themeFlow.value
 
     fun getRawThemeJson(): String {
-        val stored = readRawThemeFromDataStoreBlocking()
+        val stored = readKeyFromDataStoreBlocking(KEY_SAVED_STATE_PREF)
         return if (!stored.isNullOrBlank()) stored else _themeFlow.value.toJson().toString()
+    }
+
+    fun hasPreviousTheme(): Boolean {
+        return !readKeyFromDataStoreBlocking(KEY_PREVIOUS_STATE_PREF).isNullOrBlank()
+    }
+
+    fun getPreviousTheme(): ChromaTheme? {
+        val prevRaw = readKeyFromDataStoreBlocking(KEY_PREVIOUS_STATE_PREF) ?: return null
+        if (prevRaw.isBlank()) return null
+        return ChromaTheme.fromJson(prevRaw).validated()
     }
 
     fun saveThemeDraft(rawJson: String): ChromaTheme {
@@ -108,22 +123,139 @@ class ChromaThemeManager(private val context: Context) {
         return validated
     }
 
+    fun saveLauncherLayout(rawLayoutJson: String): ChromaTheme {
+        val incoming = ChromaTheme.fromJson(rawLayoutJson)
+        val current = _themeFlow.value
+        val merged = current.copy(
+            homePinnedPackages = incoming.homePinnedPackages,
+            dockPinnedPackages = incoming.dockPinnedPackages,
+            appVisibility = incoming.appVisibility,
+            customComponents = incoming.customComponents,
+            showWeatherPill = incoming.showWeatherPill,
+            showBatteryPill = incoming.showBatteryPill,
+            showAppLabels = incoming.showAppLabels,
+            showLockStatusText = incoming.showLockStatusText,
+            updatedAtEpochMs = System.currentTimeMillis()
+        ).validated()
+        _themeFlow.value = merged
+        persistThemeBlocking(merged)
+        return merged
+    }
+
     suspend fun applyTheme(
         rawJson: String,
         applyWallpaper: Boolean = true,
         widthPx: Int = 1080,
         heightPx: Int = 1920
     ): ThemeApplyOutcome {
+        val currentApplied = _themeFlow.value
         val validated = ChromaTheme.fromJson(rawJson)
             .copy(updatedAtEpochMs = System.currentTimeMillis())
             .validated()
 
-        val persistedOk = persistThemeSuspend(validated)
+        val shouldSnapshotPrevious = hasMeaningfulVisualChange(currentApplied, validated)
+        val persistedOk = persistAppliedWithPreviousSuspend(
+            nextTheme = validated,
+            previousTheme = if (shouldSnapshotPrevious) currentApplied else null
+        )
         _themeFlow.value = validated
 
+        return buildAndExecuteApplyOutcome(
+            validated = validated,
+            persistedOk = persistedOk,
+            applyWallpaper = applyWallpaper,
+            widthPx = widthPx,
+            heightPx = heightPx
+        )
+    }
+
+    suspend fun restorePreviousTheme(
+        applyWallpaper: Boolean = true,
+        widthPx: Int = 1080,
+        heightPx: Int = 1920
+    ): ThemeApplyOutcome {
+        val prevRaw = readKeyFromDataStoreSuspend(KEY_PREVIOUS_STATE_PREF)
+        val currentApplied = _themeFlow.value
+        if (prevRaw.isNullOrBlank()) {
+            return ThemeApplyOutcome(
+                success = false,
+                persistenceVerified = true,
+                wallpaperApplied = false,
+                homeWallpaperApplied = false,
+                lockWallpaperApplied = false,
+                wallpaperMessage = "Wallpaper kept unchanged",
+                hasPreviousTheme = false,
+                theme = currentApplied,
+                appliedFeatures = emptyList(),
+                restrictedFeatures = listOf("No previous theme snapshot stored yet; apply a second theme first or use Reset Theme.")
+            )
+        }
+
+        val previousTheme = ChromaTheme.fromJson(prevRaw)
+            .copy(updatedAtEpochMs = System.currentTimeMillis())
+            .validated()
+        val persistedOk = persistAppliedWithPreviousSuspend(
+            nextTheme = previousTheme,
+            previousTheme = currentApplied
+        )
+        _themeFlow.value = previousTheme
+
+        return buildAndExecuteApplyOutcome(
+            validated = previousTheme,
+            persistedOk = persistedOk,
+            applyWallpaper = applyWallpaper,
+            widthPx = widthPx,
+            heightPx = heightPx
+        )
+    }
+
+    fun resetToDefault(): ChromaTheme {
+        val currentApplied = _themeFlow.value
+        val defaultTheme = ChromaTheme().validated()
+        runBlocking(Dispatchers.IO) {
+            persistAppliedWithPreviousSuspend(
+                nextTheme = defaultTheme,
+                previousTheme = if (currentApplied.themeId != defaultTheme.themeId) currentApplied else null
+            )
+        }
+        _themeFlow.value = defaultTheme
+        return defaultTheme
+    }
+
+    suspend fun resetToDefaultAndApply(
+        applyWallpaper: Boolean = true,
+        widthPx: Int = 1080,
+        heightPx: Int = 1920
+    ): ThemeApplyOutcome {
+        val currentApplied = _themeFlow.value
+        val defaultTheme = ChromaTheme().validated()
+        val shouldSnapshotPrevious = hasMeaningfulVisualChange(currentApplied, defaultTheme)
+        val persistedOk = persistAppliedWithPreviousSuspend(
+            nextTheme = defaultTheme,
+            previousTheme = if (shouldSnapshotPrevious) currentApplied else null
+        )
+        _themeFlow.value = defaultTheme
+
+        return buildAndExecuteApplyOutcome(
+            validated = defaultTheme,
+            persistedOk = persistedOk,
+            applyWallpaper = applyWallpaper,
+            widthPx = widthPx,
+            heightPx = heightPx
+        )
+    }
+
+    private suspend fun buildAndExecuteApplyOutcome(
+        validated: ChromaTheme,
+        persistedOk: Boolean,
+        applyWallpaper: Boolean,
+        widthPx: Int,
+        heightPx: Int
+    ): ThemeApplyOutcome {
         val appliedFeatures = if (persistedOk) {
             mutableListOf(
                 "DataStore theme config (${validated.themeName})",
+                "Color palette tokens (${validated.paletteColors.take(3).joinToString(", ")})",
                 "Font pack (${validated.fontPack})",
                 "Home Screen icons (${validated.iconStyle}, ${validated.iconSize}px, ${validated.homeGridColumns} cols)",
                 "Dock (${validated.dockStyle}, ${validated.dockCornerRadius}dp)",
@@ -135,97 +267,112 @@ class ChromaThemeManager(private val context: Context) {
             mutableListOf()
         }
 
-        val restrictedFeatures = mutableListOf(
-            "System notification icons & third-party app launcher icons outside ChromaOS remain controlled by Android",
-            "System status bar, navigation bar, and secure Keyguard authentication cannot be replaced by a standard launcher"
-        )
+        val capabilities = permissionManager.inspectCapabilities()
+        val restrictedFeatures = capabilities.oemLimitations.toMutableList()
         if (!persistedOk) {
             restrictedFeatures.add(0, "DataStore write/read-back verification failed when saving theme")
         }
 
-        if (!Settings.System.canWrite(appContext)) {
-            restrictedFeatures.add("System-wide brightness requires 'Modify system settings' access (window brightness fallback active)")
-        }
-
         var wallpaperApplied = false
+        var homeApplied = false
+        var lockApplied = false
         var wallpaperMsg = "Wallpaper kept unchanged"
 
         if (applyWallpaper) {
+            val target = WallpaperTarget.fromString(validated.wallpaperTarget)
             if (validated.wallpaperMode == "custom") {
-                if (validated.customWallpaperDataUrl.isNotBlank()) {
-                    wallpaperApplied = true
-                    wallpaperMsg = "Custom wallpaper preserved"
-                    appliedFeatures.add("Custom wallpaper (${validated.wallpaperTarget})")
-                } else {
-                    wallpaperApplied = false
-                    wallpaperMsg = "No custom wallpaper image selected"
-                    restrictedFeatures.add("Custom wallpaper selected without an image; pick a photo first")
+                val customRes = wallpaperHelper.applySavedCustomWallpaper(
+                    whichScreen = target,
+                    fallbackDataUri = validated.customWallpaperDataUrl
+                )
+                wallpaperApplied = customRes.success
+                homeApplied = customRes.homeApplied
+                lockApplied = customRes.lockApplied
+                wallpaperMsg = customRes.message
+                if (customRes.success) {
+                    appliedFeatures.add("Custom photo wallpaper (${validated.wallpaperTarget})")
+                }
+                if (customRes.restrictionReason.isNotBlank()) {
+                    restrictedFeatures.add(0, customRes.restrictionReason)
                 }
             } else {
-                val wm = runCatching { WallpaperManager.getInstance(appContext) }.getOrNull()
-                if (wm == null || !wm.isWallpaperSupported) {
-                    wallpaperMsg = "WallpaperManager unavailable on this profile"
-                    restrictedFeatures.add("System wallpaper setting unsupported on this device profile")
-                } else {
-                    val colorInts = validated.paletteColors.map { hex ->
-                        runCatching { Color.parseColor(hex) }.getOrDefault(Color.parseColor("#291C0E"))
+                val colorInts = validated.paletteColors.map { hex ->
+                    runCatching { Color.parseColor(hex) }.getOrDefault(Color.parseColor("#291C0E"))
+                }
+                val res = wallpaperHelper.applyThemeWallpaperDetailed(
+                    colors = colorInts,
+                    wallpaperMode = validated.wallpaperMode,
+                    whichScreen = target,
+                    width = widthPx.coerceAtLeast(720),
+                    height = heightPx.coerceAtLeast(1280)
+                )
+                wallpaperApplied = res.success
+                homeApplied = res.homeApplied
+                lockApplied = res.lockApplied
+                wallpaperMsg = res.message
+                if (res.success) {
+                    val label = when {
+                        res.homeApplied && res.lockApplied -> "System wallpaper (Home & Lock)"
+                        res.homeApplied -> "System wallpaper (Home Screen)"
+                        else -> "System wallpaper (Lock Screen)"
                     }
-                    val res = wallpaperHelper.applyThemeWallpaperBitmap(
-                        colors = colorInts,
-                        wallpaperMode = validated.wallpaperMode,
-                        whichScreen = WallpaperTarget.fromString(validated.wallpaperTarget),
-                        width = widthPx.coerceAtLeast(720),
-                        height = heightPx.coerceAtLeast(1280)
-                    )
-                    res.fold(
-                        onSuccess = { msg ->
-                            wallpaperApplied = true
-                            wallpaperMsg = msg
-                            appliedFeatures.add("System wallpaper (${validated.wallpaperTarget})")
-                        },
-                        onFailure = { err ->
-                            wallpaperApplied = false
-                            wallpaperMsg = err.message ?: "System wallpaper update restricted"
-                            restrictedFeatures.add(wallpaperMsg)
-                        }
-                    )
+                    appliedFeatures.add(label)
+                }
+                if (res.restrictionReason.isNotBlank()) {
+                    restrictedFeatures.add(0, res.restrictionReason)
                 }
             }
         }
 
+        val hasPrev = hasPreviousTheme()
         val overallSuccess = persistedOk && (!applyWallpaper || wallpaperApplied)
         return ThemeApplyOutcome(
             success = overallSuccess,
             persistenceVerified = persistedOk,
             wallpaperApplied = wallpaperApplied,
+            homeWallpaperApplied = homeApplied,
+            lockWallpaperApplied = lockApplied,
             wallpaperMessage = wallpaperMsg,
+            hasPreviousTheme = hasPrev,
             theme = validated,
             appliedFeatures = appliedFeatures,
             restrictedFeatures = restrictedFeatures
         )
     }
 
-    fun resetToDefault(): ChromaTheme {
-        val defaultTheme = ChromaTheme().validated()
-        persistThemeBlocking(defaultTheme)
-        _themeFlow.value = defaultTheme
-        return defaultTheme
+    private fun hasMeaningfulVisualChange(a: ChromaTheme, b: ChromaTheme): Boolean {
+        return a.themeId != b.themeId ||
+            a.osPreset != b.osPreset ||
+            a.paletteColors != b.paletteColors ||
+            a.fontPack != b.fontPack ||
+            a.iconStyle != b.iconStyle ||
+            a.iconShape != b.iconShape ||
+            a.dockStyle != b.dockStyle ||
+            a.drawerBackgroundMode != b.drawerBackgroundMode ||
+            a.controlSurfaceMode != b.controlSurfaceMode ||
+            a.controlPanelStyle != b.controlPanelStyle ||
+            a.wallpaperMode != b.wallpaperMode ||
+            a.customWallpaperDataUrl != b.customWallpaperDataUrl
     }
 
-    private fun readRawThemeFromDataStoreBlocking(): String? {
+    private suspend fun readKeyFromDataStoreSuspend(key: Preferences.Key<String>): String? {
         return runCatching {
-            runBlocking(Dispatchers.IO) {
-                dataStore.data
-                    .catch { ex ->
-                        if (ex is IOException) emit(emptyPreferences()) else throw ex
-                    }
-                    .first()[KEY_SAVED_STATE_PREF]
-            }
+            dataStore.data
+                .catch { ex ->
+                    if (ex is IOException) emit(emptyPreferences()) else throw ex
+                }
+                .first()[key]
         }.getOrNull()
     }
 
+    private fun readKeyFromDataStoreBlocking(key: Preferences.Key<String>): String? {
+        return runBlocking(Dispatchers.IO) {
+            readKeyFromDataStoreSuspend(key)
+        }
+    }
+
     private fun loadPersistedTheme(): ChromaTheme {
-        val dataStoreJson = readRawThemeFromDataStoreBlocking()
+        val dataStoreJson = readKeyFromDataStoreBlocking(KEY_SAVED_STATE_PREF)
         if (!dataStoreJson.isNullOrBlank()) {
             return ChromaTheme.fromJson(dataStoreJson).validated()
         }
@@ -244,15 +391,25 @@ class ChromaThemeManager(private val context: Context) {
         return ChromaTheme().validated()
     }
 
-    private suspend fun persistThemeSuspend(theme: ChromaTheme): Boolean {
+    private suspend fun persistAppliedWithPreviousSuspend(
+        nextTheme: ChromaTheme,
+        previousTheme: ChromaTheme?
+    ): Boolean {
         return runCatching {
-            val serialized = theme.toJson().toString()
+            val serialized = nextTheme.toJson().toString()
             dataStore.edit { prefs ->
+                if (previousTheme != null) {
+                    prefs[KEY_PREVIOUS_STATE_PREF] = previousTheme.toJson().toString()
+                }
                 prefs[KEY_SAVED_STATE_PREF] = serialized
             }
             val verified = dataStore.data.first()[KEY_SAVED_STATE_PREF]
             verified == serialized
         }.getOrDefault(false)
+    }
+
+    private suspend fun persistThemeSuspend(theme: ChromaTheme): Boolean {
+        return persistAppliedWithPreviousSuspend(theme, previousTheme = null)
     }
 
     private fun persistThemeBlocking(theme: ChromaTheme): Boolean {
@@ -268,6 +425,7 @@ class ChromaThemeManager(private val context: Context) {
         const val LEGACY_PREFS_NAME = "chromaos_prefs"
         const val LEGACY_KEY_SAVED_STATE = "saved_state"
         private val KEY_SAVED_STATE_PREF = stringPreferencesKey("saved_theme_json")
+        private val KEY_PREVIOUS_STATE_PREF = stringPreferencesKey("previous_theme_json")
 
         @Volatile
         private var sharedInstance: ChromaThemeManager? = null

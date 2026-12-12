@@ -16,12 +16,18 @@ import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 
 class WallpaperHelper(private val context: Context) {
 
-    data class PickedWallpaperResult(
+    data class WallpaperApplyResult(
+        val success: Boolean,
+        val homeApplied: Boolean,
+        val lockApplied: Boolean,
         val message: String,
-        val previewDataUri: String
+        val restrictionReason: String = "",
+        val previewDataUri: String = ""
     )
 
     suspend fun applyWallpaper(
@@ -32,7 +38,7 @@ class WallpaperHelper(private val context: Context) {
     suspend fun applyWallpaperWithPreview(
         imageUri: Uri,
         whichScreen: WallpaperTarget = WallpaperTarget.BOTH
-    ): Result<PickedWallpaperResult> = withContext(Dispatchers.IO) {
+    ): Result<WallpaperApplyResult> = withContext(Dispatchers.IO) {
         try {
             val contentResolver = context.contentResolver
             val inputStream = contentResolver.openInputStream(imageUri)
@@ -43,7 +49,7 @@ class WallpaperHelper(private val context: Context) {
             inputStream.close()
 
             var inSampleSize = 1
-            val maxDimension = 2560
+            val maxDimension = 2048
             while (options.outWidth / inSampleSize > maxDimension || options.outHeight / inSampleSize > maxDimension) {
                 inSampleSize *= 2
             }
@@ -61,26 +67,97 @@ class WallpaperHelper(private val context: Context) {
                 return@withContext Result.failure(Exception("Failed to decode image data into valid bitmap."))
             }
 
-            val wallpaperManager = WallpaperManager.getInstance(context)
-            if (!wallpaperManager.isWallpaperSupported) {
-                return@withContext Result.failure(Exception("Wallpapers are not supported on this device/ROM profile."))
+            val wallpaperManager = runCatching { WallpaperManager.getInstance(context) }.getOrNull()
+                ?: run {
+                    bitmap.recycle()
+                    return@withContext Result.failure(Exception("Wallpaper service unavailable on this device."))
+                }
+
+            val restriction = checkWallpaperAllowed(wallpaperManager)
+            if (restriction != null) {
+                bitmap.recycle()
+                return@withContext Result.failure(Exception(restriction))
             }
 
-            applyBitmapToTarget(wallpaperManager, bitmap, whichScreen)
-
+            // Cache a durable high-res copy on disk so re-applying "custom" wallpaper later works reliably
+            saveCustomWallpaperFile(bitmap)
             val previewDataUri = createCompactPreviewDataUri(bitmap)
+
+            val outcome = applyBitmapToTarget(wallpaperManager, bitmap, whichScreen)
             bitmap.recycle()
 
-            val targetLabel = when (whichScreen) {
-                WallpaperTarget.HOME -> "Home Screen"
-                WallpaperTarget.LOCK -> "Lock Screen"
-                WallpaperTarget.BOTH -> "Home & Lock Screens"
+            if (!outcome.success) {
+                return@withContext Result.failure(Exception(outcome.message))
             }
-            Result.success(PickedWallpaperResult("Custom photo wallpaper applied to $targetLabel!", previewDataUri))
+            Result.success(outcome.copy(previewDataUri = previewDataUri))
         } catch (e: SecurityException) {
-            Result.failure(Exception("Permission denied by system: Some devices restrict wallpaper setting by third-party apps."))
+            Result.failure(Exception("Permission denied by system: Device restricted setting wallpaper."))
         } catch (e: Exception) {
             Result.failure(Exception("Failed to apply wallpaper: ${e.localizedMessage ?: "Device restriction"}"))
+        }
+    }
+
+    suspend fun applySavedCustomWallpaper(
+        whichScreen: WallpaperTarget,
+        fallbackDataUri: String = ""
+    ): WallpaperApplyResult = withContext(Dispatchers.IO) {
+        try {
+            val wallpaperManager = runCatching { WallpaperManager.getInstance(context) }.getOrNull()
+                ?: return@withContext WallpaperApplyResult(
+                    success = false,
+                    homeApplied = false,
+                    lockApplied = false,
+                    message = "WallpaperManager unavailable on this device profile",
+                    restrictionReason = "WallpaperManager unavailable"
+                )
+
+            val restriction = checkWallpaperAllowed(wallpaperManager)
+            if (restriction != null) {
+                return@withContext WallpaperApplyResult(
+                    success = false,
+                    homeApplied = false,
+                    lockApplied = false,
+                    message = restriction,
+                    restrictionReason = restriction
+                )
+            }
+
+            val diskFile = getCustomWallpaperFile()
+            val bitmap: Bitmap? = if (diskFile.exists() && diskFile.length() > 0L) {
+                BitmapFactory.decodeFile(diskFile.absolutePath)
+            } else {
+                decodeDataUriBitmap(fallbackDataUri)
+            }
+
+            if (bitmap == null) {
+                return@withContext WallpaperApplyResult(
+                    success = false,
+                    homeApplied = false,
+                    lockApplied = false,
+                    message = "No custom wallpaper image found on device; please pick a photo.",
+                    restrictionReason = "No custom wallpaper image selected"
+                )
+            }
+
+            val outcome = applyBitmapToTarget(wallpaperManager, bitmap, whichScreen)
+            bitmap.recycle()
+            outcome
+        } catch (e: SecurityException) {
+            WallpaperApplyResult(
+                success = false,
+                homeApplied = false,
+                lockApplied = false,
+                message = "Wallpaper permission denied by system",
+                restrictionReason = "System wallpaper permission denied"
+            )
+        } catch (e: Exception) {
+            WallpaperApplyResult(
+                success = false,
+                homeApplied = false,
+                lockApplied = false,
+                message = e.localizedMessage ?: "Failed to restore custom wallpaper",
+                restrictionReason = e.localizedMessage ?: "Custom wallpaper failure"
+            )
         }
     }
 
@@ -90,8 +167,43 @@ class WallpaperHelper(private val context: Context) {
         whichScreen: WallpaperTarget,
         width: Int,
         height: Int
-    ): Result<String> = withContext(Dispatchers.IO) {
+    ): Result<String> {
+        val outcome = applyThemeWallpaperDetailed(colors, wallpaperMode, whichScreen, width, height)
+        return if (outcome.success) {
+            Result.success(outcome.message)
+        } else {
+            Result.failure(Exception(outcome.message))
+        }
+    }
+
+    suspend fun applyThemeWallpaperDetailed(
+        colors: List<Int>,
+        wallpaperMode: String,
+        whichScreen: WallpaperTarget,
+        width: Int,
+        height: Int
+    ): WallpaperApplyResult = withContext(Dispatchers.IO) {
         try {
+            val wallpaperManager = runCatching { WallpaperManager.getInstance(context) }.getOrNull()
+                ?: return@withContext WallpaperApplyResult(
+                    success = false,
+                    homeApplied = false,
+                    lockApplied = false,
+                    message = "WallpaperManager unavailable on this profile",
+                    restrictionReason = "WallpaperManager unavailable"
+                )
+
+            val restriction = checkWallpaperAllowed(wallpaperManager)
+            if (restriction != null) {
+                return@withContext WallpaperApplyResult(
+                    success = false,
+                    homeApplied = false,
+                    lockApplied = false,
+                    message = restriction,
+                    restrictionReason = restriction
+                )
+            }
+
             val c1 = colors.getOrElse(0) { Color.parseColor("#291C0E") }
             val c2 = colors.getOrElse(1) { Color.parseColor("#6E473B") }
             val c3 = colors.getOrElse(2) { Color.parseColor("#A78D78") }
@@ -166,43 +278,137 @@ class WallpaperHelper(private val context: Context) {
                 }
             }
 
-            val wallpaperManager = WallpaperManager.getInstance(context)
-            if (!wallpaperManager.isWallpaperSupported) {
-                bitmap.recycle()
-                return@withContext Result.failure(Exception("Wallpapers are not supported on this device profile."))
-            }
-
-            applyBitmapToTarget(wallpaperManager, bitmap, whichScreen)
+            val outcome = applyBitmapToTarget(wallpaperManager, bitmap, whichScreen)
             bitmap.recycle()
-
-            val targetLabel = when (whichScreen) {
-                WallpaperTarget.HOME -> "Home Screen"
-                WallpaperTarget.LOCK -> "Lock Screen"
-                WallpaperTarget.BOTH -> "Home & Lock"
-            }
-            Result.success("System wallpaper updated ($targetLabel)")
+            outcome
         } catch (e: SecurityException) {
-            Result.failure(Exception("Wallpaper permission denied by system."))
+            WallpaperApplyResult(
+                success = false,
+                homeApplied = false,
+                lockApplied = false,
+                message = "Wallpaper permission denied by system.",
+                restrictionReason = "System wallpaper permission denied"
+            )
         } catch (e: Exception) {
-            Result.failure(Exception("Wallpaper error: ${e.localizedMessage ?: "Device restriction"}"))
+            WallpaperApplyResult(
+                success = false,
+                homeApplied = false,
+                lockApplied = false,
+                message = "Wallpaper error: ${e.localizedMessage ?: "Device restriction"}",
+                restrictionReason = e.localizedMessage ?: "Device wallpaper restriction"
+            )
         }
+    }
+
+    private fun checkWallpaperAllowed(wallpaperManager: WallpaperManager): String? {
+        if (!wallpaperManager.isWallpaperSupported) {
+            return "Wallpapers are not supported on this device/ROM profile."
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && !wallpaperManager.isSetWallpaperAllowed) {
+            return "System policy restricts changing the wallpaper on this profile."
+        }
+        return null
     }
 
     private fun applyBitmapToTarget(
         wallpaperManager: WallpaperManager,
         bitmap: Bitmap,
         whichScreen: WallpaperTarget
-    ) {
+    ): WallpaperApplyResult {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            val flag = when (whichScreen) {
-                WallpaperTarget.HOME -> WallpaperManager.FLAG_SYSTEM
-                WallpaperTarget.LOCK -> WallpaperManager.FLAG_LOCK
-                WallpaperTarget.BOTH -> WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK
+            return when (whichScreen) {
+                WallpaperTarget.HOME -> {
+                    val resId = wallpaperManager.setBitmap(bitmap, null, true, WallpaperManager.FLAG_SYSTEM)
+                    val ok = resId != 0
+                    WallpaperApplyResult(
+                        success = ok,
+                        homeApplied = ok,
+                        lockApplied = false,
+                        message = if (ok) "System wallpaper updated (Home Screen)" else "Home Screen wallpaper refused by system (result 0)",
+                        restrictionReason = if (ok) "" else "Home Screen wallpaper returned 0"
+                    )
+                }
+                WallpaperTarget.LOCK -> {
+                    val resId = wallpaperManager.setBitmap(bitmap, null, true, WallpaperManager.FLAG_LOCK)
+                    val ok = resId != 0
+                    WallpaperApplyResult(
+                        success = ok,
+                        homeApplied = false,
+                        lockApplied = ok,
+                        message = if (ok) "System wallpaper updated (Lock Screen)" else "Lock Screen wallpaper was blocked by Android/Realme Lock Screen settings",
+                        restrictionReason = if (ok) "" else "Lock Screen wallpaper refused by system/OEM Lock Screen Magazine"
+                    )
+                }
+                WallpaperTarget.BOTH -> {
+                    val homeRes = wallpaperManager.setBitmap(bitmap, null, true, WallpaperManager.FLAG_SYSTEM)
+                    val lockRes = runCatching {
+                        wallpaperManager.setBitmap(bitmap, null, true, WallpaperManager.FLAG_LOCK)
+                    }.getOrDefault(0)
+                    val homeOk = homeRes != 0
+                    val lockOk = lockRes != 0
+                    when {
+                        homeOk && lockOk -> WallpaperApplyResult(
+                            success = true,
+                            homeApplied = true,
+                            lockApplied = true,
+                            message = "System wallpaper updated (Home & Lock)"
+                        )
+                        homeOk && !lockOk -> WallpaperApplyResult(
+                            success = true,
+                            homeApplied = true,
+                            lockApplied = false,
+                            message = "Home wallpaper updated (Lock Screen wallpaper controlled by OEM)",
+                            restrictionReason = "Lock Screen wallpaper was blocked or overridden by Realme UI Lock Screen Magazine"
+                        )
+                        !homeOk && lockOk -> WallpaperApplyResult(
+                            success = true,
+                            homeApplied = false,
+                            lockApplied = true,
+                            message = "Lock Screen wallpaper updated (Home wallpaper blocked)",
+                            restrictionReason = "Home Screen wallpaper refused by system"
+                        )
+                        else -> WallpaperApplyResult(
+                            success = false,
+                            homeApplied = false,
+                            lockApplied = false,
+                            message = "System refused both Home and Lock Screen wallpaper updates",
+                            restrictionReason = "WallpaperManager.setBitmap returned 0 for Home and Lock"
+                        )
+                    }
+                }
             }
-            wallpaperManager.setBitmap(bitmap, null, true, flag)
         } else {
             wallpaperManager.setBitmap(bitmap)
+            return WallpaperApplyResult(
+                success = true,
+                homeApplied = true,
+                lockApplied = false,
+                message = "System wallpaper updated (Home Screen)"
+            )
         }
+    }
+
+    private fun getCustomWallpaperFile(): File {
+        return File(context.filesDir, "chromaos_custom_wallpaper.jpg")
+    }
+
+    private fun saveCustomWallpaperFile(bitmap: Bitmap) {
+        runCatching {
+            val file = getCustomWallpaperFile()
+            FileOutputStream(file).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+            }
+        }
+    }
+
+    private fun decodeDataUriBitmap(dataUri: String): Bitmap? {
+        if (dataUri.isBlank()) return null
+        return runCatching {
+            val commaIdx = dataUri.indexOf(',')
+            val b64 = if (commaIdx >= 0) dataUri.substring(commaIdx + 1) else dataUri
+            val bytes = Base64.decode(b64, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }.getOrNull()
     }
 
     private fun createCompactPreviewDataUri(source: Bitmap): String {
